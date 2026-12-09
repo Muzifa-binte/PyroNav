@@ -13,6 +13,20 @@ from database.connection import db_manager
 from .evaluator import ThresholdEvaluator
 from .rule_loader import get_recovery_policy
 
+# FL layer — imported lazily so the decision engine still works if sklearn
+# is not installed (falls back gracefully)
+try:
+    from fl.fl_predictor import predict as fl_predict
+    from fl.precedence_engine import combined_hazard_level
+    _FL_AVAILABLE = True
+except ImportError:
+    _FL_AVAILABLE = False
+
+if _FL_AVAILABLE:
+    import logging
+    logger = logging.getLogger("decision_engine.fl_integration")
+
+
 SEVERITY = {'UNKNOWN': 0, 'NORMAL': 1, 'WARNING': 2, 'HIGH_RISK': 3, 'CRITICAL': 4}
 HAZARD_LEVELS = ('WARNING', 'HIGH_RISK', 'CRITICAL')
 
@@ -63,7 +77,7 @@ class RoomStateManager:
         # must stay blocked.
         current_readings = [r for r in latest_readings if not self._too_old(r.get('timestamp'))]
 
-        # Determine new hazard level
+        # Determine new hazard level from rules
         new_hazard_level, reason_codes, source_sensor_ids = self.evaluator.determine_room_hazard_level(
             current_readings
         )
@@ -71,6 +85,26 @@ class RoomStateManager:
                 and old_hazard_level in HAZARD_LEVELS
                 and SEVERITY.get(new_hazard_level, 0) < SEVERITY[old_hazard_level]):
             new_hazard_level, reason_codes, source_sensor_ids = old_hazard_level, [], []
+
+        # ── FL precedence layer ───────────────────────────────────────────────
+        # Combine rule result with FL anomaly score via weighted precedence.
+        # CRITICAL from rules is a hard constraint — FL cannot downgrade it.
+        # FL can escalate NORMAL→WARNING on its own (silent anomaly).
+        fl_score = 0.0
+        fl_diag  = {}
+        if _FL_AVAILABLE and current_readings:
+            try:
+                fl_score = fl_predict(room_id, current_readings)
+                new_hazard_level, fl_diag = combined_hazard_level(
+                    new_hazard_level, fl_score, room_id
+                )
+                # FL changed the level — record the reason code
+                if new_hazard_level != fl_diag.get("rule_level"):
+                    reason = fl_diag.get("override") or "FL_ANOMALY_SCORE"
+                    reason_codes = list(reason_codes) + [reason]
+            except Exception as _fl_err:
+                logger.warning(f"FL layer error for {room_id}: {_fl_err}")
+        # ─────────────────────────────────────────────────────────────────────
         
         # Update data quality status
         data_quality = self._assess_data_quality(room_id, latest_readings)

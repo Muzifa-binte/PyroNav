@@ -101,6 +101,15 @@ async def lifespan(app: FastAPI):
     services.import_service_modules(settings.background_service_modules)
     await asyncio.to_thread(services.start_all)
 
+    # ── FL model — train once on startup if model file doesn't exist ──────────
+    try:
+        from fl.trainer_runner import ensure_model_trained
+        await asyncio.to_thread(ensure_model_trained)
+        logger.info("FL global model ready.")
+    except Exception as _fl_err:
+        logger.warning(f"FL layer unavailable (sklearn not installed?): {_fl_err}")
+    # ─────────────────────────────────────────────────────────────────────────
+
     tasks = []
     if settings.ws_heartbeat_seconds > 0:
         tasks.append(asyncio.create_task(heartbeat_loop(settings.ws_heartbeat_seconds)))

@@ -27,6 +27,7 @@ from events.event_bus import Event, event_bus
 from sensor_ingestion import registry as reg
 from sensor_ingestion.config import IngestionSettings, get_ingestion_settings
 from sensor_ingestion.database_writer import ReadingWriter, StoreResult
+from sensor_ingestion.ids_monitor import get_ids_monitor
 from sensor_ingestion.message_validator import (
     INVALID, REJECTED, STALE, UNKNOWN_SENSOR, VALID, RegisteredSensor, validate_message,
 )
@@ -61,6 +62,7 @@ class IngestionPipeline:
         self._registry_source = "none"
         self._last_auto_register = 0.0
         self._warned: Dict[tuple, float] = {}
+        self.ids = get_ids_monitor()
         self.stats = {
             "received": 0, "forwarded": 0, "stored": 0, "duplicates": 0,
             "invalid": 0, "stale": 0, "rejected": 0, "unknown_sensor": 0, "db_errors": 0,
@@ -147,6 +149,8 @@ class IngestionPipeline:
             # Never written to sensor_readings; recorded for the IDS only
             self._report_security_event(result.reading or _reading_from_topic(topic),
                                         REJECTED, result.errors, result.code)
+            self.ids.observe(result.reading or _reading_from_topic(topic),
+                             REJECTED, result.errors, result.code)
             return REJECTED
 
         reading = result.reading
@@ -154,6 +158,7 @@ class IngestionPipeline:
             self._count(result.status)
             self._warn((result.status, reading["sensor_id"]), "%s reading from %s: %s",
                        result.status.capitalize(), reading["sensor_id"], "; ".join(result.errors))
+            self.ids.observe(reading, result.status, result.errors, result.code)
             if result.status == STALE:
                 self._store(reading, STALE)  # audit trail; never forwarded
             elif self.settings.ingestion_store_invalid:
@@ -164,7 +169,10 @@ class IngestionPipeline:
             return result.status
 
         stored = self._store(reading, VALID)
-        if stored is not None and stored.duplicate:
+        duplicate = stored is not None and stored.duplicate
+        # DB-confirmed duplicate = reliable replay signal for the IDS
+        self.ids.observe(reading, VALID, duplicate=duplicate)
+        if duplicate:
             self._count("duplicates")
             return "duplicate"
         if stored is not None and not stored.stored:  # refused by the database
@@ -249,8 +257,10 @@ class IngestionPipeline:
 
     def snapshot(self) -> dict:
         with self._lock:
+            ids = self.ids.snapshot() if self.ids else {}
             return {**self.stats, "registry_source": self._registry_source,
-                    "registered_sensors": len(self._registry or {})}
+                    "registered_sensors": len(self._registry or {}),
+                    "ids": ids}
 
 
 def _reading_from_topic(topic: str) -> dict:

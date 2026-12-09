@@ -335,3 +335,117 @@ async def start_3d_model():
         "message": "3D Model server process launched but port 5173 did not respond within timeout.",
     }
 
+
+
+# ---------------------------------------------------------------------------
+# IDS Attack Lab: real attacks through the real chain (Network Security page)
+# ---------------------------------------------------------------------------
+
+SPOOF_SENSOR_ID = "SMOKE-ICU-99"   # never registered — the point of the spoof
+ATTACK_FLOOD_N = 20                # above the IDS flood threshold (15/10s)
+ATTACK_REPLAY_N = 4                # 3 DB-confirmed duplicates → replay event
+
+
+class AttackRequest(BaseModel):
+    attack: Literal["spoof", "malformed", "impossible", "replay", "flood"]
+    room_id: Optional[str] = Field(default="icu", examples=["icu"])
+    sensor_id: Optional[str] = Field(
+        default=None,
+        description="Target a real registered sensor (replay/flood/malformed/impossible). "
+                    "Spoof always uses a fabricated unregistered ID.",
+    )
+
+
+def _attack_payload(sensor_id: str, room_id: str, sensor_type: str, values: dict) -> str:
+    return json.dumps({
+        "message_id": f"attack-{uuid.uuid4()}",
+        "sensor_id": sensor_id,
+        "room_id": room_id,
+        "sensor_type": sensor_type,
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+        "values": values,
+        "units": {},
+        "source": "ids-attack-lab",
+        "trigger": "attack-simulation",
+        "schema_version": "1.0",
+    })
+
+
+def _resolve_target(body: AttackRequest) -> tuple:
+    """(sensor_id, room_id, sensor_type, baseline values) for the attack."""
+    if body.attack == "spoof":
+        return SPOOF_SENSOR_ID, body.room_id or "icu", "smoke_heat", {"smoke": 0, "temperature": 22}
+
+    sensor_id = body.sensor_id or "SMOKE-ICU-01"
+    sensor = db_manager.fetch_one(
+        "SELECT sensor_id, room_id, sensor_type, metadata FROM sensors WHERE sensor_id = %s",
+        (sensor_id,),
+    )
+    if sensor is None:
+        raise not_found("Sensor", sensor_id)
+    baseline = (sensor.get("metadata") or {}).get("baseline") or {"smoke": 5, "temperature": 22}
+    return sensor["sensor_id"], sensor["room_id"], sensor["sensor_type"], baseline
+
+
+@router.post(
+    "/system/simulate/attack",
+    summary="Launch an IDS test attack over MQTT (development only)",
+    dependencies=[Depends(require_dev_endpoints)],
+)
+def simulate_attack(body: AttackRequest):
+    """Fires a REAL attack message at the broker, so the full chain runs:
+    broker → ingestion validation → security_events + ids_event_detected →
+    this page's live feed. Nothing is faked; the detectors do the detecting.
+
+    spoof       — unregistered sensor ID (UNKNOWN_SENSOR, HIGH)
+    malformed   — non-JSON payload (INVALID_MESSAGE, MEDIUM)
+    impossible  — physically impossible value (INVALID_MESSAGE, LOW)
+    replay      — same message_id 4× (REPLAY, MEDIUM; needs the DB up)
+    flood       — 20 rapid messages from one sensor (FLOOD, HIGH)
+    """
+    sensor_id, room_id, sensor_type, baseline = _resolve_target(body)
+    topic = READING_TOPIC.format(room_id=room_id, sensor_id=sensor_id)
+
+    published = 0
+    try:
+        if body.attack == "malformed":
+            _publish_mqtt(topic, "{{not json")
+            published = 1
+        elif body.attack == "impossible":
+            values = {**baseline}
+            values["smoke"] = -50.0
+            _publish_mqtt(topic, _attack_payload(sensor_id, room_id, sensor_type, values))
+            published = 1
+        elif body.attack == "replay":
+            # Same message_id every time → 1 insert + 3 UNIQUE rejections = replay
+            fixed = _attack_payload(sensor_id, room_id, sensor_type, baseline)
+            fixed = json.loads(fixed)
+            fixed["message_id"] = f"replay-{uuid.uuid4()}"
+            fixed = json.dumps(fixed)
+            for _ in range(ATTACK_REPLAY_N):
+                _publish_mqtt(topic, fixed)
+                published += 1
+        elif body.attack == "flood":
+            for i in range(ATTACK_FLOOD_N):
+                _publish_mqtt(topic, _attack_payload(sensor_id, room_id, sensor_type, baseline))
+                published += 1
+        else:  # spoof
+            _publish_mqtt(
+                READING_TOPIC.format(room_id=room_id, sensor_id=SPOOF_SENSOR_ID),
+                _attack_payload(SPOOF_SENSOR_ID, room_id, "smoke_heat",
+                                {"smoke": 0, "temperature": 22}),
+            )
+            published = 1
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Attack could not be published: {exc}")
+
+    return {
+        "launched": True,
+        "attack": body.attack,
+        "sensor_id": sensor_id,
+        "room_id": room_id,
+        "messages_published": published,
+        "note": "Watch the live feed: the event appears when ingestion processes it (~1-2 s).",
+    }

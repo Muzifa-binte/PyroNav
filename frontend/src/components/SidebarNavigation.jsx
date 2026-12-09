@@ -50,8 +50,6 @@ const NAV_ITEMS = [
   { path: '/security',   label: 'IoT Security'     },
   { path: '/risk',       label: 'Risk Analytics'   },
   { path: '/alerts',     label: 'Alerts'           },
-  { path: '/incidents',  label: 'Incidents'        },
-  { path: '/simulation', label: 'Simulation'       },
   { path: '/settings',   label: 'Settings'         },
 ]
 

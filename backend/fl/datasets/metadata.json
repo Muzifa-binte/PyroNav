@@ -1,0 +1,75 @@
+{
+  "generated_by": "PyroNav FL data_generator.py",
+  "methodology": "physics-informed synthetic data",
+  "sources": [
+    "ASHRAE Standard 170 \u2014 ventilation for healthcare facilities",
+    "NIST TN 1283 \u2014 heat detector response characteristics",
+    "OSHA 29 CFR 1910.303 \u2014 electrical load guidelines"
+  ],
+  "zones": {
+    "zone_a": {
+      "name": "Clinical / High-Risk",
+      "rooms": [
+        "icu",
+        "operation_theater",
+        "emergency_dept",
+        "general_ward",
+        "maternity_ward"
+      ],
+      "baseline": {
+        "temperature": {
+          "mean": 32.0,
+          "std": 4.0
+        },
+        "smoke": {
+          "mean": 12.0,
+          "std": 5.0
+        },
+        "co": {
+          "mean": 18.0,
+          "std": 6.0
+        },
+        "current": {
+          "mean": 11.0,
+          "std": 2.0
+        }
+      },
+      "anomaly_rate": 0.15,
+      "n_records": 1000,
+      "seed": 42
+    },
+    "zone_b": {
+      "name": "Support / Cold-Chain",
+      "rooms": [
+        "blood_bank",
+        "pharmacy",
+        "lab",
+        "records",
+        "administration",
+        "cafeteria"
+      ],
+      "baseline": {
+        "temperature": {
+          "mean": 8.0,
+          "std": 3.0
+        },
+        "smoke": {
+          "mean": 5.0,
+          "std": 3.0
+        },
+        "co": {
+          "mean": 8.0,
+          "std": 4.0
+        },
+        "current": {
+          "mean": 4.0,
+          "std": 1.5
+        }
+      },
+      "anomaly_rate": 0.15,
+      "n_records": 1000,
+      "seed": 137
+    }
+  },
+  "disclaimer": "Synthetic data for academic prototype only. Parameters derived from published standards \u2014 not validated against a certified fire-safety dataset."
+}

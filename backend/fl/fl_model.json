@@ -1,0 +1,17 @@
+{
+  "algorithm": "FedAvg (McMahan et al. 2017)",
+  "client_zones": [
+    "zone_a",
+    "zone_b"
+  ],
+  "client_accs": {
+    "zone_a": 0.996,
+    "zone_b": 0.991
+  },
+  "total_samples": 2000,
+  "coef_shape": [
+    1,
+    4
+  ],
+  "note": "Global model is a sample-weighted average of two zone-local logistic regressions. Used as the FL layer in the precedence engine. Rules (OSHA/NFPA thresholds) always take priority."
+}

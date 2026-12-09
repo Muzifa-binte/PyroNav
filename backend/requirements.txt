@@ -36,3 +36,7 @@ locust==2.46.7
 
 # Logging / Utilities
 python-dateutil==2.9.0.post0
+
+# Federated Learning layer (Member 2 — Decision Engine)
+numpy==2.2.6
+scikit-learn==1.6.1

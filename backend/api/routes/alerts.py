@@ -98,3 +98,72 @@ def get_security_events(limit: int = Query(default=50, ge=1, le=200)):
         return {"events": to_jsonable(rows), "total": len(rows), "demo_data": False}
 
     return with_fallback(query, lambda: {"events": [], "total": 0, "demo_data": True})
+
+
+@router.get(
+    "/security/stats",
+    summary="IDS aggregate statistics: events by category/severity, 24h counts, attacked sensors",
+)
+def get_security_stats():
+    def query():
+        by_category = db_manager.fetch_all(
+            "SELECT category, COUNT(*) AS count, MAX(detected_at) AS last_at "
+            "FROM security_events GROUP BY category ORDER BY count DESC"
+        )
+        by_severity = db_manager.fetch_all(
+            "SELECT severity, COUNT(*) AS count FROM security_events GROUP BY severity"
+        )
+        last_24h = db_manager.fetch_one(
+            "SELECT COUNT(*) AS count FROM security_events "
+            "WHERE detected_at >= (now() AT TIME ZONE 'UTC') - INTERVAL '24 hours'"
+        )
+        last_event = db_manager.fetch_one(
+            "SELECT category, source, severity, detected_at FROM security_events "
+            "ORDER BY detected_at DESC LIMIT 1"
+        )
+        return {
+            "by_category": to_jsonable(by_category),
+            "by_severity": to_jsonable(by_severity),
+            "events_24h": last_24h["count"] if last_24h else 0,
+            "last_event": to_jsonable(last_event),
+            "demo_data": False,
+        }
+
+    return with_fallback(
+        query,
+        lambda: {"by_category": [], "by_severity": [], "events_24h": 0,
+                 "last_event": None, "demo_data": True},
+    )
+
+
+@router.get(
+    "/security/sensors",
+    summary="Sensor trust panel: every registered sensor with its IDS incident count",
+)
+def get_security_sensors():
+    """Left join so every sensor shows (0 incidents = trusted), not just the
+    attacked ones. 'flagged' = 1+ HIGH-severity event in the last 24h."""
+    def query():
+        rows = db_manager.fetch_all(
+            """
+            SELECT s.sensor_id,
+                   s.room_id,
+                   s.sensor_type,
+                   s.status::text AS sensor_status,
+                   s.last_seen_at,
+                   COUNT(se.event_id)                                    AS incident_count,
+                   COUNT(se.event_id) FILTER (WHERE se.severity = 'HIGH') AS high_count,
+                   MAX(se.detected_at)                                   AS last_incident,
+                   (EXISTS (SELECT 1 FROM security_events h
+                             WHERE h.source = s.sensor_id AND h.severity = 'HIGH'
+                               AND h.detected_at >= (now() AT TIME ZONE 'UTC')
+                                   - INTERVAL '24 hours'))               AS flagged
+            FROM sensors s
+            LEFT JOIN security_events se ON se.source = s.sensor_id
+            GROUP BY s.sensor_id
+            ORDER BY flagged DESC, incident_count DESC, s.sensor_id
+            """
+        )
+        return {"sensors": to_jsonable(rows), "total": len(rows), "demo_data": False}
+
+    return with_fallback(query, lambda: {"sensors": [], "total": 0, "demo_data": True})

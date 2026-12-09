@@ -70,6 +70,8 @@ export const getAlerts          = (status = 'ACTIVE') => request(`/alerts?status
 // Hazard events old and new (ACTIVE + RESOLVED), for the Incidents page
 export const getIncidents       = (limit = 200) => request(`/alerts?status=ALL&limit=${limit}`)
 export const getSecurityEvents  = (limit = 50) => request(`/security/events?limit=${limit}`)
+export const getSecurityStats    = () => request('/security/stats')
+export const getSecuritySensors = () => request('/security/sensors')
 export const getNotifications   = (params = {}) => {
   const queryParams = new URLSearchParams()
   if (params.status) queryParams.append('status', params.status)
@@ -90,3 +92,11 @@ export const simulateReading = (sensorId, values = null, invalid = false) =>
     body: JSON.stringify({ sensor_id: sensorId, values, invalid }),
   })
 export const getWebSocketStats  = () => request('/system/websocket/stats')
+
+// ── IDS attack lab (development endpoints) ──────────────────
+// Real attacks over MQTT: broker → ingestion → IDS → live feed
+export const launchAttack = (attack, sensorId = null, roomId = null) =>
+  request('/system/simulate/attack', {
+    method: 'POST',
+    body: JSON.stringify({ attack, sensor_id: sensorId, room_id: roomId }),
+  })

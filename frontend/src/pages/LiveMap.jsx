@@ -141,7 +141,7 @@ const DEMO_SENSORS = [
   { sensor_id: 'SMOKE-REC-01', room_id: 'records', type: 'smoke_heat', status: 'FAILED', last_reading_at: new Date(Date.now() - 900000).toISOString(), value: null, unit: 'ppm' }, // FAILED
 ]
 
-const LAYER_EMOJI = { Fire: '🔥', Sensors: '📡', Blocked: '🚫', IDS: '🛡️' }
+const LAYER_EMOJI = { Fire: '🔥', Sensors: '📡' }
 
 export default function LiveMap() {
   const [building, setBuilding] = useState(null)
@@ -154,7 +154,7 @@ export default function LiveMap() {
   const [isDemoMode, setIsDemoMode] = useState(false)
   const [lastUpdate, setLastUpdate] = useState(null)
   const [alerts, setAlerts] = useState([])
-  const [activeLayers, setActiveLayers] = useState(new Set(['Fire', 'Sensors', 'Blocked']))
+  const [activeLayers, setActiveLayers] = useState(new Set(['Fire', 'Sensors']))
   const [sensorTypeCounts, setSensorTypeCounts] = useState({})
 
   // Legend counts per sensor type (smoke_heat / co / current)
@@ -371,7 +371,7 @@ export default function LiveMap() {
 
       {/* Layer toggle bar - Enhanced filter system (Route removed - see Evacuation page) */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-        {['Fire', 'Sensors', 'Blocked', 'IDS'].map(layer => {
+        {['Fire', 'Sensors'].map(layer => {
           const isActive = activeLayers.has(layer)
           return (
             <button
