@@ -115,16 +115,39 @@ export default function Configuration() {
     } catch { showToast('Failed to save.', 'error') }
   }
 
-  const handleResetBuildingState = () => showToast('Emergency building state cleared.')
+  const handleResetBuildingState = async () => {
+    try {
+      await api.resetAllHazards()
+      showToast('All hazards cleared. Rooms reset to NORMAL.')
+      loadData() // Refresh data
+    } catch (e) {
+      showToast(`Reset failed: ${e.message}`, 'error')
+    }
+  }
 
-  const toggleExitOverride = (exitId, currentAvailable) => {
+  const toggleExitOverride = async (exitId, currentAvailable) => {
     const cur = settings.egress.exitOverrides[exitId]
     const next = cur !== undefined ? !cur : !currentAvailable
-    setSettings(prev => ({
-      ...prev,
-      egress: { ...prev.egress, exitOverrides: { ...prev.egress.exitOverrides, [exitId]: next } },
-    }))
-    showToast(`Exit ${exitId} marked as ${next ? 'Available' : 'BLOCKED'}`)
+    
+    try {
+      // Update backend
+      await api.updateExitStatus(exitId, next)
+      
+      // Update local state
+      setSettings(prev => ({
+        ...prev,
+        egress: { ...prev.egress, exitOverrides: { ...prev.egress.exitOverrides, [exitId]: next } },
+      }))
+      
+      // Update exits list
+      setExits(prev => prev.map(e => 
+        e.exit_id === exitId ? { ...e, available: next } : e
+      ))
+      
+      showToast(`${exitId} marked as ${next ? 'Available ✓' : 'Blocked ✕'}`)
+    } catch (e) {
+      showToast(`Failed to update ${exitId}: ${e.message}`, 'error')
+    }
   }
 
   const TABS = [
@@ -203,9 +226,7 @@ export default function Configuration() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
               {[
                 { id: 'dijkstra', title: 'Dijkstra (Weighted Distance)', badge: 'Recommended',
-                  desc: 'Optimal path minimising physical distance, with heavy penalty on hazardous zones.' },
-                { id: 'bfs',      title: 'BFS (Minimum Door Transitions)', badge: 'Fewest Hops',
-                  desc: 'Fewest room crossings — prioritises simplicity over distance.' },
+                  desc: 'Optimal path minimising physical distance, with heavy penalty on hazardous zones. Industry standard for real-world evacuation systems.' },
               ].map(algo => {
                 const isSelected = settings.egress.algorithm === algo.id
                 return (

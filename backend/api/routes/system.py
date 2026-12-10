@@ -298,6 +298,63 @@ async def model_3d_status():
     return {
         "running": running,
         "url": "http://localhost:5173",
+    }
+
+
+@router.post("/system/reset-hazards", summary="Reset all rooms to NORMAL hazard level")
+async def reset_all_hazards():
+    """
+    Admin endpoint to clear all hazards and reset the building to normal state.
+    Useful for testing and demos.
+    """
+    try:
+        # Reset all rooms to NORMAL
+        result = db_manager.execute(
+            """
+            UPDATE rooms 
+            SET current_hazard_level = 'NORMAL',
+                current_risk_score = 0.0,
+                last_updated_at = NOW() AT TIME ZONE 'UTC'
+            WHERE current_hazard_level != 'NORMAL'
+            RETURNING room_id
+            """
+        )
+        
+        reset_count = len(result) if result else 0
+        
+        # Resolve active hazard events
+        db_manager.execute(
+            """
+            UPDATE hazard_events
+            SET status = 'RESOLVED',
+                resolved_at = NOW() AT TIME ZONE 'UTC'
+            WHERE status = 'ACTIVE'
+            """
+        )
+        
+        # Publish room status changed events for each room
+        rooms = db_manager.fetch_all("SELECT room_id, name FROM rooms")
+        for room in rooms:
+            await event_bus.publish(Event(
+                event_type="room_status_changed",
+                data={
+                    "room_id": room["room_id"],
+                    "room_name": room["name"],
+                    "hazard_level": "NORMAL",
+                    "previous_level": "UNKNOWN",
+                    "risk_score": 0.0,
+                    "timestamp": utc_now_iso(),
+                }
+            ))
+        
+        return {
+            "success": True,
+            "rooms_reset": reset_count,
+            "message": f"{reset_count} rooms reset to NORMAL",
+            "timestamp": utc_now_iso(),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to reset hazards: {str(e)}")
         "timestamp": utc_now_iso(),
     }
 

@@ -6,11 +6,7 @@ import LoadingSkeleton from '../components/LoadingSkeleton'
 import * as api from '../services/api'
 import { wsEventBus } from '../hooks/useWebSocket'
 
-// ── View modes ───────────────────────────────────────────────────────────────
-const VIEW_MODES = {
-  SINGLE:  'single',
-  COMPARE: 'compare',
-}
+// View removed - only Dijkstra is used
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 function SectionLabel({ children }) {
@@ -105,7 +101,7 @@ function AlgoResultPanel({ label, route, color, accentBg }) {
           </div>
           {route.total_cost != null && (
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: color, fontWeight: 700 }}>
-              {route.algorithm === 'bfs' ? `${Math.round(route.total_cost)} hops` : `${route.total_cost} m`}
+              {route.total_cost} m
             </div>
           )}
           <RouteSteps nodeIds={route.node_ids} color={color} />
@@ -123,37 +119,40 @@ export default function Evacuation() {
   const [building,      setBuilding]      = useState(null)
   const [rooms,         setRooms]         = useState([])
   const [route,         setRoute]         = useState(null)
-  const [compareResult, setCompareResult] = useState(null)
   const [exits,         setExits]         = useState([])
   const [loading,       setLoading]       = useState(true)
   const [calcLoading,   setCalcLoading]   = useState(false)
   const [origin,        setOrigin]        = useState('main_lobby')
-  const [algo,          setAlgo]          = useState('dijkstra')
-  const [viewMode,      setViewMode]      = useState(VIEW_MODES.SINGLE)
   const [toast,         setToast]         = useState(null)
   const [fireAlarm,     setFireAlarm]     = useState(false)
 
-  // Derived routes for map
-  const dijkstraRoute = viewMode === VIEW_MODES.COMPARE
-    ? compareResult?.dijkstra
-    : (algo === 'dijkstra' ? route : null)
-  const bfsRoute = viewMode === VIEW_MODES.COMPARE
-    ? compareResult?.bfs
-    : (algo === 'bfs' ? route : null)
+  // Derived route for map
+  const displayRoute = route
 
   const showToast = useCallback((msg) => {
     setToast(msg)
     setTimeout(() => setToast(null), 4000)
   }, [])
 
-  const autoCalculateOnAlarm = useCallback(async (message = '🔥 Fire alarm — routes auto-calculated!') => {
+  const autoCalculateOnAlarm = useCallback(async (affectedRoomId = null, message = '🔥 Hazard detected — route recalculated!') => {
     try {
-      const result = await api.compareRoutes(origin)
-      setCompareResult(result)
-      setViewMode(VIEW_MODES.COMPARE)
+      // When a room becomes hazardous, automatically set it as origin and calculate route FROM that room
+      let newOrigin = affectedRoomId || origin
+      
+      if (affectedRoomId && BLOCKING_LEVELS.includes(rooms.find(r => r.room_id === affectedRoomId)?.current_hazard_level)) {
+        // Set the hazardous room as the new origin
+        newOrigin = affectedRoomId
+        setOrigin(newOrigin)
+        const roomName = rooms.find(r => r.room_id === affectedRoomId)?.name || affectedRoomId
+        message = `🔥 ${roomName} is CRITICAL — showing evacuation route`
+      }
+      
+      const result = await api.calculateRoute(newOrigin)
+      setRoute(result)
+      setFireAlarm(true)
       showToast(message)
     } catch (_) {}
-  }, [origin, showToast])
+  }, [origin, rooms, showToast])
 
   // WebSocket listeners
   useEffect(() => {
@@ -161,35 +160,67 @@ export default function Evacuation() {
       const data = e.detail?.data ?? e.detail
       const incoming = data?.route || data
       if (!incoming?.status) return
-      if (data?.bfs_route) {
-        setCompareResult({ dijkstra: incoming, bfs: data.bfs_route })
-        setViewMode(VIEW_MODES.COMPARE)
-      } else {
-        setRoute(incoming)
-      }
+      setRoute(incoming)
       showToast(`Route recalculated — ${new Date().toLocaleTimeString()}`)
     }
-    const onRoomStatus = (e) => {
+    
+    const onRoomStatus = async (e) => {
       const data = e.detail?.data ?? e.detail
       if (!data?.room_id || !data.hazard_level) return
+      
+      console.log('🔥 Room status changed:', data.room_id, '→', data.hazard_level)
+      
       // Keep the map's room colours live (they were only read at page load)
       setRooms(prev => prev.map(r =>
         r.room_id === data.room_id ? { ...r, current_hazard_level: data.hazard_level } : r
       ))
+      
+      // IMPORTANT: When a room becomes hazardous, automatically show route FROM that red room
       if (BLOCKING_LEVELS.includes(data.hazard_level)) {
-        autoCalculateOnAlarm()
-      } else if (BLOCKING_LEVELS.includes(data.previous_level)) {
-        // The hazard cleared: routes may use that room again
-        autoCalculateOnAlarm('✅ Hazard cleared — routes recalculated')
+        const roomName = rooms.find(r => r.room_id === data.room_id)?.name || data.room_id.replace(/_/g, ' ')
+        console.log('🚨 Room is now CRITICAL! Showing evacuation route FROM:', data.room_id)
+        autoCalculateOnAlarm(data.room_id, `🔥 ${roomName} is CRITICAL — showing evacuation route`)
+      } else if (data.previous_level && BLOCKING_LEVELS.includes(data.previous_level)) {
+        // The hazard cleared: recalculate from current origin
+        const roomName = rooms.find(r => r.room_id === data.room_id)?.name || data.room_id.replace(/_/g, ' ')
+        console.log('✅ Hazard cleared in:', data.room_id)
+        // Don't change origin when hazard clears, just recalculate current route
+        try {
+          const result = await api.calculateRoute(origin)
+          setRoute(result)
+          showToast(`✅ ${roomName} safe again — route updated`)
+        } catch (_) {}
       }
     }
+    
+    const onExitStatusChange = (e) => {
+      const data = e.detail?.data ?? e.detail
+      if (!data?.exit_id) return
+      
+      console.log('🚪 Exit status changed:', data.exit_id, '→', data.available)
+      
+      // Update exits list
+      setExits(prev => prev.map(ex =>
+        ex.exit_id === data.exit_id ? { ...ex, available: data.available } : ex
+      ))
+      
+      // If an exit becomes unavailable and it's the current route's exit, recalculate
+      if (!data.available && route?.exit_id === data.exit_id) {
+        console.log('⚠️ Current exit blocked! Recalculating route...')
+        autoCalculateOnAlarm(origin, `⚠️ ${data.exit_id} blocked — finding alternate exit`)
+      }
+    }
+    
     wsEventBus.addEventListener('route_updated', onRouteUpdate)
     wsEventBus.addEventListener('room_status_changed', onRoomStatus)
+    wsEventBus.addEventListener('exit_status_changed', onExitStatusChange)
+    
     return () => {
       wsEventBus.removeEventListener('route_updated', onRouteUpdate)
       wsEventBus.removeEventListener('room_status_changed', onRoomStatus)
+      wsEventBus.removeEventListener('exit_status_changed', onExitStatusChange)
     }
-  }, [origin, showToast, autoCalculateOnAlarm])
+  }, [origin, showToast, autoCalculateOnAlarm, rooms, route])
 
   // Fire alarm while any room is HIGH_RISK or CRITICAL; off again once they recover
   useEffect(() => {
@@ -203,10 +234,32 @@ export default function Evacuation() {
         const [b, r, rt, ex] = await Promise.all([
           api.getBuilding(), api.getRooms(), api.getCurrentRoute(), api.getExits(),
         ])
+        
+        console.log('📊 Data loaded:', {
+          building: b ? 'loaded' : 'missing',
+          rooms: r.rooms?.length || 0,
+          exits: ex.exits?.length || 0,
+          route: rt?.status || 'none'
+        })
+        
         setBuilding(b)
         setRooms(r.rooms || [])
-        setRoute(rt)
         setExits(ex.exits || [])
+        
+        console.log('🚪 Exits set:', ex.exits)
+        
+        // If there's a current route, use it; otherwise calculate one
+        if (rt && rt.status !== 'NO_ROUTE_CALCULATED') {
+          setRoute(rt)
+        } else {
+          // Auto-calculate initial route from main lobby
+          try {
+            const initialRoute = await api.calculateRoute(origin)
+            setRoute(initialRoute)
+          } catch (e) {
+            console.error('Initial route calculation failed:', e)
+          }
+        }
       } finally {
         setLoading(false)
       }
@@ -216,9 +269,8 @@ export default function Evacuation() {
 
   const handleCalculateSingle = async () => {
     setCalcLoading(true)
-    setViewMode(VIEW_MODES.SINGLE)
     try {
-      const result = await api.calculateRoute(origin, algo)
+      const result = await api.calculateRoute(origin)
       setRoute(result)
     } catch (e) {
       alert(`Route calculation failed: ${e.message}`)
@@ -227,29 +279,7 @@ export default function Evacuation() {
     }
   }
 
-  const handleCompare = async () => {
-    setCalcLoading(true)
-    setViewMode(VIEW_MODES.COMPARE)
-    try {
-      const result = await api.compareRoutes(origin)
-      setCompareResult(result)
-    } catch {
-      try {
-        const [d, b] = await Promise.all([
-          api.calculateRoute(origin, 'dijkstra'),
-          api.calculateRoute(origin, 'bfs'),
-        ])
-        setCompareResult({ dijkstra: d, bfs: b, origin_room_id: origin })
-      } catch (e2) {
-        alert(`Comparison failed: ${e2.message}`)
-        setViewMode(VIEW_MODES.SINGLE)
-      }
-    } finally {
-      setCalcLoading(false)
-    }
-  }
-
-  const activeRoute = viewMode === VIEW_MODES.SINGLE ? route : null
+  const activeRoute = route
   const noRoute = activeRoute &&
     (activeRoute.status === 'NO_VALID_ROUTE' || activeRoute.status === 'NO_AVAILABLE_EXIT')
 
@@ -283,20 +313,20 @@ export default function Evacuation() {
         </div>
       )}
 
-      {/* ── Algorithm legend + toast ── */}
+      {/* ── Legend + toast ── */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <p style={{ fontSize: 12, color: 'var(--ink-400)', margin: 0 }}>
-          Dijkstra <span style={{ color: '#FF6A1A' }}>●</span> optimal distance &nbsp;·&nbsp;
-          BFS <span style={{ color: '#2F6FDE' }}>●</span> fewest hops &nbsp;·&nbsp;
-          Outer path <span style={{ color: '#2E8B57' }}>- -</span>
+          Evacuation route <span style={{ color: '#2563EB' }}>●</span> safe path &nbsp;·&nbsp;
+          Hazardous corridor <span style={{ color: '#DC2626' }}>━</span> fire detected &nbsp;·&nbsp;
+          Outer path <span style={{ color: '#2E8B57' }}>- -</span> perimeter
         </p>
         {toast && (
           <div style={{
             padding: '6px 14px',
-            background: 'rgba(255,106,26,0.10)',
-            border: '1px solid var(--orange-500)',
+            background: 'rgba(37,99,235,0.10)',
+            border: '1px solid #2563EB',
             borderRadius: 8,
-            color: 'var(--orange-600)',
+            color: '#2563EB',
             fontSize: 12,
             fontWeight: 600,
             alignSelf: 'center',
@@ -304,31 +334,6 @@ export default function Evacuation() {
             ↻ {toast}
           </div>
         )}
-      </div>
-      <div style={{ display: 'flex', gap: 6 }}>
-        {[
-          { id: VIEW_MODES.SINGLE,  label: 'Single Algorithm' },
-          { id: VIEW_MODES.COMPARE, label: '⚡ Compare Dijkstra vs BFS' },
-        ].map(({ id, label }) => {
-          const active = viewMode === id
-          return (
-            <button key={id} onClick={() => setViewMode(id)} style={{
-              padding: '6px 16px',
-              background: 'var(--bg-raised)',
-              boxShadow: active ? 'var(--neo-inset)' : 'var(--neo-raised-sm)',
-              color: active ? 'var(--orange-600)' : 'var(--ink-500, #6B7280)',
-              border: 'none',
-              borderRadius: 20,
-              cursor: 'pointer',
-              fontWeight: 600,
-              fontSize: 12,
-              fontFamily: 'var(--font-sans)',
-              transition: 'all 0.15s',
-            }}>
-              {label}
-            </button>
-          )
-        })}
       </div>
 
       {/* ── Main two-column body ── */}
@@ -343,20 +348,12 @@ export default function Evacuation() {
                 Live Evacuation Map
               </span>
               {/* Path type pills — show when a route is active */}
-              {(dijkstraRoute?.status === 'ROUTE_FOUND' || bfsRoute?.status === 'ROUTE_FOUND') && (
+              {displayRoute?.status === 'ROUTE_FOUND' && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {dijkstraRoute?.status === 'ROUTE_FOUND' && (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 9px', background: 'rgba(255,106,26,0.10)', border: '1px solid #FF6A1A', borderRadius: 100, fontSize: 10, fontWeight: 700, color: '#E5530A' }}>
-                      <span style={{ width: 14, height: 3, background: '#FF6A1A', borderRadius: 2 }} />
-                      Dijkstra
-                    </span>
-                  )}
-                  {bfsRoute?.status === 'ROUTE_FOUND' && (
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 9px', background: 'rgba(47,111,222,0.10)', border: '1px solid #2F6FDE', borderRadius: 100, fontSize: 10, fontWeight: 700, color: '#2F6FDE' }}>
-                      <span style={{ width: 14, height: 3, background: '#2F6FDE', borderRadius: 2 }} />
-                      BFS
-                    </span>
-                  )}
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 9px', background: 'rgba(255,106,26,0.10)', border: '1px solid #FF6A1A', borderRadius: 100, fontSize: 10, fontWeight: 700, color: '#E5530A' }}>
+                    <span style={{ width: 14, height: 3, background: '#FF6A1A', borderRadius: 2 }} />
+                    Route
+                  </span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 9px', background: 'rgba(46,139,87,0.08)', border: '1px solid #2E8B57', borderRadius: 100, fontSize: 10, fontWeight: 700, color: '#2E8B57' }}>
                     <span style={{ width: 14, height: 2, borderTop: '2px dashed #2E8B57' }} />
                     Outer
@@ -370,9 +367,7 @@ export default function Evacuation() {
               : <BuildingMap2D
                   building={building}
                   rooms={rooms}
-                  route={viewMode === VIEW_MODES.SINGLE ? route : null}
-                  dijkstraRoute={dijkstraRoute}
-                  bfsRoute={bfsRoute}
+                  route={displayRoute}
                 />}
           </div>
 
@@ -415,86 +410,45 @@ export default function Evacuation() {
               }
             </select>
 
-            {/* Algorithm toggle — only in single mode */}
-            {viewMode === VIEW_MODES.SINGLE && (
-              <>
-                <SectionLabel>Algorithm</SectionLabel>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-                  {[
-                    { id: 'dijkstra', label: 'Dijkstra', color: '#FF6A1A' },
-                    { id: 'bfs',      label: 'BFS',      color: '#2F6FDE' },
-                  ].map(({ id, label, color }) => {
-                    const active = algo === id
-                    return (
-                      <button
-                        key={id}
-                        onClick={() => setAlgo(id)}
-                        style={{
-                          flex: 1,
-                          padding: '8px 0',
-                          background: 'var(--bg-raised)',
-                          boxShadow: active ? 'var(--neo-inset)' : 'var(--neo-raised-sm)',
-                          color: active ? color : 'var(--ink-500, #6B7280)',
-                          border: active ? `1px solid ${color}44` : '1px solid transparent',
-                          borderRadius: 10,
-                          cursor: 'pointer',
-                          fontWeight: 700,
-                          fontSize: 13,
-                          fontFamily: 'var(--font-sans)',
-                          transition: 'all 0.15s',
-                        }}
-                      >
-                        {label}
-                      </button>
-                    )
-                  })}
+            {/* Route calculation info */}
+            <SectionLabel>Route Calculation</SectionLabel>
+            <div style={{ 
+              padding: '10px 12px', 
+              background: 'rgba(37,99,235,0.08)', 
+              border: '1px solid rgba(37,99,235,0.3)',
+              borderRadius: 8,
+              marginBottom: 14 
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 20 }}>🧭</span>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 13, color: '#2563EB' }}>Optimal Safe Route</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-600)' }}>Avoids hazardous areas</div>
                 </div>
-              </>
-            )}
+              </div>
+            </div>
 
             {/* Primary action button */}
-            {viewMode === VIEW_MODES.SINGLE ? (
-              <button
-                onClick={handleCalculateSingle}
-                disabled={calcLoading}
-                style={{
-                  width: '100%',
-                  padding: '11px 0',
-                  background: calcLoading ? 'var(--ink-300, #D1D5DB)' : 'var(--orange-500)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 10,
-                  fontWeight: 700,
-                  fontSize: 14,
-                  cursor: calcLoading ? 'not-allowed' : 'pointer',
-                  fontFamily: 'var(--font-sans)',
-                  marginBottom: 8,
-                  transition: 'background 0.15s',
-                }}
-              >
-                {calcLoading ? '⏳ Calculating…' : 'Calculate Route'}
-              </button>
-            ) : (
-              <button
-                onClick={handleCompare}
-                disabled={calcLoading}
-                style={{
-                  width: '100%',
-                  padding: '11px 0',
-                  background: calcLoading ? 'var(--ink-300, #D1D5DB)' : 'linear-gradient(135deg, #FF6A1A 0%, #2F6FDE 100%)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 10,
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: calcLoading ? 'not-allowed' : 'pointer',
-                  fontFamily: 'var(--font-sans)',
-                  marginBottom: 8,
-                }}
-              >
-                {calcLoading ? '⏳ Comparing…' : '⚡ Run Both Algorithms'}
-              </button>
-            )}
+            <button
+              onClick={handleCalculateSingle}
+              disabled={calcLoading}
+              style={{
+                width: '100%',
+                padding: '11px 0',
+                background: calcLoading ? 'var(--ink-300, #D1D5DB)' : '#2563EB',
+                color: '#fff',
+                border: 'none',
+                borderRadius: 10,
+                fontWeight: 700,
+                fontSize: 14,
+                cursor: calcLoading ? 'not-allowed' : 'pointer',
+                fontFamily: 'var(--font-sans)',
+                marginBottom: 8,
+                transition: 'background 0.15s',
+              }}
+            >
+              {calcLoading ? '⏳ Calculating…' : 'Calculate Route'}
+            </button>
 
             {/* Simulate fire alarm */}
             <button
@@ -518,70 +472,11 @@ export default function Evacuation() {
             </button>
           </div>
 
-          {/* ── CARD 2: Route Result(s) ── */}
-          {viewMode === VIEW_MODES.COMPARE && compareResult ? (
-            <div className="glass-card" style={{ padding: 16 }}>
-              <div style={{ fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 700, color: 'var(--ink-900)', marginBottom: 12 }}>
-                Algorithm Comparison
-              </div>
-
-              {/* Two stat chips */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
-                <div style={{ padding: '10px 12px', background: 'rgba(255,106,26,0.07)', border: '1px solid rgba(255,106,26,0.25)', borderRadius: 8, textAlign: 'center' }}>
-                  <div style={{ fontSize: 9, color: '#FF6A1A', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>Dijkstra</div>
-                  <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--ink-800, #1F2937)' }}>
-                    {compareResult.dijkstra?.status === 'ROUTE_FOUND'
-                      ? `${compareResult.dijkstra.total_cost} m`
-                      : '—'}
-                  </div>
-                  <div style={{ fontSize: 10, color: '#FF6A1A', marginTop: 2 }}>
-                    {compareResult.dijkstra?.exit_id?.replace(/-/g, ' ') || '—'}
-                  </div>
-                </div>
-                <div style={{ padding: '10px 12px', background: 'rgba(47,111,222,0.07)', border: '1px solid rgba(47,111,222,0.25)', borderRadius: 8, textAlign: 'center' }}>
-                  <div style={{ fontSize: 9, color: '#2F6FDE', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>BFS</div>
-                  <div style={{ fontSize: 12, fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--ink-800, #1F2937)' }}>
-                    {compareResult.bfs?.status === 'ROUTE_FOUND'
-                      ? `${(compareResult.bfs?.node_ids?.length || 1) - 1} hops`
-                      : '—'}
-                  </div>
-                  <div style={{ fontSize: 10, color: '#2F6FDE', marginTop: 2 }}>
-                    {compareResult.bfs?.exit_id?.replace(/-/g, ' ') || '—'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Insight line */}
-              {compareResult.dijkstra?.status === 'ROUTE_FOUND' && compareResult.bfs?.status === 'ROUTE_FOUND' && (
-                <div style={{ fontSize: 11, color: 'var(--ink-600)', background: 'var(--bg-inset)', borderRadius: 6, padding: '7px 10px', marginBottom: 12, lineHeight: 1.5 }}>
-                  <strong>Dijkstra</strong> picks the shortest distance ({compareResult.dijkstra.total_cost} m).{' '}
-                  <strong>BFS</strong> picks fewest corridor hops ({(compareResult.bfs?.node_ids?.length || 1) - 1}).
-                  {compareResult.dijkstra?.exit_id === compareResult.bfs?.exit_id
-                    ? ' Both lead to the same exit.'
-                    : ' They recommend different exits.'}
-                </div>
-              )}
-
-              {/* Two route panels side-by-side */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <AlgoResultPanel
-                  label="Dijkstra"
-                  route={compareResult.dijkstra}
-                  color="#FF6A1A"
-                  accentBg="rgba(255,106,26,0.04)"
-                />
-                <AlgoResultPanel
-                  label="BFS"
-                  route={compareResult.bfs}
-                  color="#2F6FDE"
-                  accentBg="rgba(47,111,222,0.04)"
-                />
-              </div>
-            </div>
-          ) : viewMode === VIEW_MODES.SINGLE && route && route.status !== 'NO_ROUTE_CALCULATED' ? (
+          {/* ── CARD 2: Route Result ── */}
+          {route && route.status !== 'NO_ROUTE_CALCULATED' ? (
             <div className="glass-card" style={{
               padding: 16,
-              borderLeft: `3px solid ${noRoute ? '#D62828' : route?.algorithm === 'bfs' ? '#2F6FDE' : '#FF6A1A'}`,
+              borderLeft: `3px solid ${noRoute ? '#D62828' : '#2563EB'}`,
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <span style={{
@@ -590,8 +485,8 @@ export default function Evacuation() {
                   fontSize: 10,
                   fontWeight: 800,
                   textTransform: 'uppercase',
-                  background: noRoute ? 'rgba(214,40,40,0.10)' : route?.algorithm === 'bfs' ? 'rgba(47,111,222,0.10)' : 'rgba(255,106,26,0.10)',
-                  color: noRoute ? '#D62828' : route?.algorithm === 'bfs' ? '#2F6FDE' : '#E5530A',
+                  background: noRoute ? 'rgba(214,40,40,0.10)' : 'rgba(37,99,235,0.10)',
+                  color: noRoute ? '#D62828' : '#2563EB',
                 }}>
                   {noRoute ? route.status.replace(/_/g, ' ') : route.status.replace(/_/g, ' ')}
                 </span>
@@ -599,7 +494,23 @@ export default function Evacuation() {
 
               {noRoute ? (
                 <div style={{ fontSize: 13, color: '#D62828', fontWeight: 600 }}>
-                  {route.status === 'NO_AVAILABLE_EXIT' ? 'All exits are unavailable.' : 'All paths to exits are blocked.'}
+                  {route.status === 'NO_AVAILABLE_EXIT' ? (
+                    // All exits are blocked
+                    <>
+                      All exits are blocked or unavailable.
+                      <div style={{ fontSize: 11, color: 'var(--ink-600)', marginTop: 6 }}>
+                        {exits.filter(e => !e.available).length} of {exits.length} exits blocked
+                      </div>
+                    </>
+                  ) : (
+                    // Exits are available but paths to them are blocked
+                    <>
+                      All paths to available exits are blocked.
+                      <div style={{ fontSize: 11, color: 'var(--ink-600)', marginTop: 6 }}>
+                        {exits.filter(e => e.available).length} exit{exits.filter(e => e.available).length !== 1 ? 's' : ''} available but unreachable
+                      </div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <>
@@ -607,25 +518,15 @@ export default function Evacuation() {
                     → {(route.exit_id || '').replace(/-/g, ' ')}
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
-                    <span style={{
-                      padding: '2px 8px',
-                      background: route.algorithm === 'bfs' ? 'rgba(47,111,222,0.12)' : 'rgba(255,106,26,0.12)',
-                      color: route.algorithm === 'bfs' ? '#2F6FDE' : '#E5530A',
-                      borderRadius: 100, fontSize: 10, fontWeight: 800, textTransform: 'uppercase',
-                    }}>
-                      {route.algorithm}
-                    </span>
                     <span style={{ fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--ink-600)', fontWeight: 600 }}>
-                      {route.algorithm === 'bfs'
-                        ? `${Math.round(route.total_cost)} hops`
-                        : `${route.total_cost} m`}
+                      {route.total_cost} m
                     </span>
                   </div>
 
                   <SectionLabel>Route Steps</SectionLabel>
                   <RouteSteps
                     nodeIds={route.node_ids}
-                    color={route.algorithm === 'bfs' ? '#2F6FDE' : '#FF6A1A'}
+                    color='#2563EB'
                   />
                 </>
               )}
@@ -640,34 +541,57 @@ export default function Evacuation() {
 
             {exits.length === 0 ? (
               <div style={{ color: 'var(--ink-400)', fontSize: 12, fontStyle: 'italic' }}>
-                Exit data not loaded — running in demo mode.
+                Loading exit data...
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
-                {exits.map((e, i) => (
-                  <div key={e.exit_id} style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '8px 0',
-                    borderBottom: i < exits.length - 1 ? '1px solid var(--border-subtle, rgba(0,0,0,0.06))' : 'none',
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{
-                        width: 8, height: 8, borderRadius: '50%',
-                        background: e.available ? '#2E8B57' : '#D62828',
-                        flexShrink: 0,
-                      }} />
-                      <span style={{ fontSize: 13, color: 'var(--ink-900)', fontWeight: 500 }}>
-                        {e.name || e.exit_id}
-                      </span>
+                {exits.map((e, i) => {
+                  const isOpen = e.available !== false // default to true if not specified
+                  return (
+                    <div key={e.exit_id} style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '8px 0',
+                      borderBottom: i < exits.length - 1 ? '1px solid var(--border-subtle, rgba(0,0,0,0.06))' : 'none',
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{
+                          width: 8, height: 8, borderRadius: '50%',
+                          background: isOpen ? '#2E8B57' : '#D62828',
+                          flexShrink: 0,
+                        }} />
+                        <span style={{ fontSize: 13, color: 'var(--ink-900)', fontWeight: 500 }}>
+                          {e.name || e.exit_id}
+                        </span>
+                      </div>
+                      <div style={{
+                        padding: '3px 10px',
+                        borderRadius: 100,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        background: isOpen ? 'rgba(46,139,87,0.10)' : 'rgba(214,40,40,0.10)',
+                        color: isOpen ? '#2E8B57' : '#D62828',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}>
+                        {isOpen ? (
+                          <>
+                            <span style={{ fontSize: 12 }}>✓</span>
+                            Open
+                          </>
+                        ) : (
+                          <>
+                            <span style={{ fontSize: 12 }}>✕</span>
+                            Blocked
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <StatusPill
-                      status={e.available ? 'SAFE' : 'CRITICAL'}
-                      label={e.available ? 'Open' : 'Blocked'}
-                    />
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>

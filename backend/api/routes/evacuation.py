@@ -25,7 +25,6 @@ from database import demo_data
 from database.connection import db_manager
 from events import event_types as ev
 from events.event_bus import Event, event_bus
-from pathfinding.bfs import BFSPathfinder
 from pathfinding.dijkstra import DijkstraPathfinder
 from pathfinding.graph_loader import GraphLoader
 from utils.serialization import to_jsonable
@@ -35,7 +34,6 @@ router = APIRouter()
 
 class RouteRequest(BaseModel):
     origin_room_id: str = Field(min_length=1, max_length=50, examples=["reception"])
-    algorithm: Literal["dijkstra", "bfs"] = "dijkstra"
     target_exit_id: Optional[str] = Field(default=None, examples=[None])
 
 
@@ -90,7 +88,7 @@ def _demo_building() -> Dict:
 
 
 def _demo_route(req: RouteRequest) -> Dict:
-    """Run the real algorithms on the demo graph (no hazard data available)."""
+    """Run Dijkstra algorithm on the demo graph (no hazard data available)."""
     global _fallback_route
     graph = GraphLoader(None).load_graph_from_json(
         {"nodes": demo_data.graph_nodes(), "edges": demo_data.graph_edges()}
@@ -103,7 +101,7 @@ def _demo_route(req: RouteRequest) -> Dict:
         "route_id": str(uuid.uuid4()),
         "origin_node_id": req.origin_room_id,
         "exit_id": None, "node_ids": None, "edge_ids": None, "total_cost": None,
-        "algorithm": req.algorithm,
+        "algorithm": "dijkstra",
         "calculated_at": datetime.now(timezone.utc).isoformat(),
         "hazard_state_snapshot": [],
         "demo_data": True,
@@ -113,11 +111,7 @@ def _demo_route(req: RouteRequest) -> Dict:
     elif not exits:
         result["status"] = "NO_AVAILABLE_EXIT"
     else:
-        if req.algorithm == "bfs":
-            exit_id, path = BFSPathfinder(graph).find_best_exit(req.origin_room_id, exits)
-            cost = float(len(path) - 1) if path else None
-        else:
-            exit_id, path, cost = DijkstraPathfinder(graph).find_best_exit(req.origin_room_id, exits)
+        exit_id, path, cost = DijkstraPathfinder(graph).find_best_exit(req.origin_room_id, exits)
         if path is None:
             result["status"] = "NO_VALID_ROUTE"
         else:
@@ -164,7 +158,7 @@ def calculate_route(req: RouteRequest):
     def query():
         monitor = get_route_monitor()
         result = monitor.calculator.calculate_route(
-            req.origin_room_id, req.algorithm, req.target_exit_id
+            req.origin_room_id, req.target_exit_id
         )
         monitor.set_route(result)
         return {**to_jsonable(result), "demo_data": False}
@@ -215,52 +209,49 @@ def get_route(route_id: UUID):
     return to_jsonable(row)
 
 
-@router.post("/routes/compare", summary="Compare Dijkstra vs BFS routes side-by-side")
+@router.post("/routes/compare", summary="Compare route details (Dijkstra analysis)")
 def compare_routes(req: RouteRequest):
     """
-    Run both Dijkstra and BFS from the same origin and return both results.
-    Useful for the dual-path visualization on the Evacuation screen.
-    Response: { dijkstra: RouteResult, bfs: RouteResult, origin_room_id, calculated_at }
+    Calculate a single Dijkstra route and return detailed analysis.
+    Response: { route: RouteResult, origin_room_id, calculated_at, analysis }
     """
     from datetime import datetime, timezone
 
     def query():
         monitor = get_route_monitor()
-        dijk = monitor.calculator.calculate_route(req.origin_room_id, "dijkstra", req.target_exit_id)
-        bfs  = monitor.calculator.calculate_route(req.origin_room_id, "bfs",      req.target_exit_id)
-        # Register the Dijkstra route as the "active" one for WebSocket broadcasts
-        monitor.set_route(dijk)
+        route = monitor.calculator.calculate_route(req.origin_room_id, req.target_exit_id)
+        monitor.set_route(route)
         return {
-            "dijkstra": to_jsonable(dijk),
-            "bfs":      to_jsonable(bfs),
+            "route": to_jsonable(route),
             "origin_room_id": req.origin_room_id,
-            "calculated_at":  datetime.now(timezone.utc).isoformat(),
+            "calculated_at": datetime.now(timezone.utc).isoformat(),
+            "analysis": {
+                "algorithm": "Dijkstra (Weighted Shortest Path)",
+                "optimizes": "Total distance and safety cost",
+                "description": "Finds the safest and shortest route considering real distances and hazards"
+            },
             "demo_data": False,
         }
 
     def fallback():
-        dijk_req = RouteRequest(origin_room_id=req.origin_room_id,
-                                algorithm="dijkstra",
-                                target_exit_id=req.target_exit_id)
-        bfs_req  = RouteRequest(origin_room_id=req.origin_room_id,
-                                algorithm="bfs",
-                                target_exit_id=req.target_exit_id)
-        dijk = _demo_route(dijk_req)
-        bfs  = _demo_route(bfs_req)
+        route = _demo_route(req)
         return {
-            "dijkstra": dijk,
-            "bfs":      bfs,
+            "route": route,
             "origin_room_id": req.origin_room_id,
-            "calculated_at":  dijk.get("calculated_at"),
+            "calculated_at": route.get("calculated_at"),
+            "analysis": {
+                "algorithm": "Dijkstra (Weighted Shortest Path)",
+                "optimizes": "Total distance and safety cost",
+                "description": "Finds the safest and shortest route considering real distances and hazards"
+            },
             "demo_data": True,
         }
 
     result = with_fallback(query, fallback)
-    # Broadcast Dijkstra as the active route for all dashboards
+    # Broadcast the route for all dashboards
     event_bus.publish_sync(Event(ev.ROUTE_UPDATED, {
-        **result.get("dijkstra", {}),
-        "bfs_route": result.get("bfs"),
-        "reason": "compare_request",
+        **result.get("route", {}),
+        "reason": "analysis_request",
     }))
     return result
 
@@ -274,3 +265,50 @@ def get_exits():
         return {"exits": to_jsonable(rows), "demo_data": False}
 
     return with_fallback(query, lambda: {"exits": demo_data.exits(), "demo_data": True})
+
+
+class ExitStatusUpdate(BaseModel):
+    available: bool
+
+
+@router.post("/exits/{exit_id}/status", summary="Update exit availability status")
+async def update_exit_status(exit_id: str, body: ExitStatusUpdate):
+    """
+    Admin endpoint to mark an exit as available or blocked.
+    Triggers route recalculation if the exit was in use.
+    """
+    # Check if exit exists
+    exit_data = db_manager.fetch_one(
+        "SELECT exit_id, name, available FROM exits WHERE exit_id = %s",
+        (exit_id,)
+    )
+    if not exit_data:
+        raise not_found("Exit", exit_id)
+    
+    # Update availability
+    db_manager.execute(
+        """
+        UPDATE exits 
+        SET available = %s
+        WHERE exit_id = %s
+        """,
+        (body.available, exit_id)
+    )
+    
+    # Publish event
+    await event_bus.publish(Event(
+        event_type="exit_status_changed",
+        data={
+            "exit_id": exit_id,
+            "name": exit_data["name"],
+            "available": body.available,
+            "previous_available": exit_data["available"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    ))
+    
+    return {
+        "exit_id": exit_id,
+        "available": body.available,
+        "message": f"Exit {exit_id} marked as {'available' if body.available else 'blocked'}",
+    }

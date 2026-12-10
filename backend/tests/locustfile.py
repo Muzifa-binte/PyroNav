@@ -68,8 +68,7 @@ class DashboardUser(HttpUser):
     def calculate_route(self):
         self.client.post(
             "/api/v1/routes/calculate",
-            json={"origin_room_id": random.choice(ROOMS),
-                  "algorithm": random.choice(["dijkstra", "bfs"])},
+            json={"origin_room_id": random.choice(ROOMS)},
         )
 
     @task(1)
