@@ -36,11 +36,14 @@ ZONE_A_ROOMS = frozenset([
     "icu", "operation_theater", "emergency_dept", "emergency_ward",
     "general_ward", "maternity_ward",
 ])
+# Zone B is intentionally narrow: ONLY genuinely cold-chain rooms.
+# Blood bank requires refrigeration (~4°C baseline) — 22°C is dangerous there.
+# Pharmacy cold-storage also qualifies. All other "support" rooms run at
+# normal ambient temperature (20-25°C) and must NOT use the cold baseline model
+# or they will show false anomalies at room temperature.
 ZONE_B_ROOMS = frozenset([
-    "blood_bank", "pharmacy", "lab",
-    "records", "administration", "cafeteria",
-    "waiting_area", "isolation_room", "main_lobby",
-    "patient_room", "radiology",
+    "blood_bank",
+    "pharmacy",
 ])
 
 FEATURES = ["temperature", "smoke", "co", "current"]

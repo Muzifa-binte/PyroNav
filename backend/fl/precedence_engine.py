@@ -60,6 +60,10 @@ COMBINED_THRESHOLDS = [
 # per-room). CRITICAL remains rule-only (hard constraint, see below).
 FL_SILENT_ANOMALY_THRESHOLD = 0.80
 FL_SILENT_ANOMALY_REASON = "FL_SILENT_ANOMALY"
+# Cold-chain rooms (blood bank, pharmacy) have a tighter threshold:
+# even a moderate deviation from their cold baseline is concerning.
+FL_COLD_CHAIN_THRESHOLD = 0.55
+COLD_CHAIN_ROOMS = frozenset(["blood_bank", "pharmacy"])
 
 
 def combined_hazard_level(
@@ -94,18 +98,24 @@ def combined_hazard_level(
     # ── FL silent-anomaly escalation ──────────────────────────────────────
     # Rules see nothing (NORMAL/UNKNOWN) but the zone model flags a strong
     # deviation from the room's baseline → WARNING from FL alone.
-    if rule_level in ("NORMAL", "UNKNOWN") and fl_score >= FL_SILENT_ANOMALY_THRESHOLD:
-        logger.info(
-            f"[{room_id or '?'}] Silent anomaly: rules={rule_level}, "
-            f"fl={fl_score:.2f} → WARNING (FL escalation)"
-        )
-        return "WARNING", {
-            "rule_level":  rule_level,
-            "rule_score":  rule_score,
-            "fl_score":    round(fl_score, 4),
-            "combined":    round(fl_score, 4),
-            "override":    FL_SILENT_ANOMALY_REASON,
-        }
+    # Cold-chain rooms (blood bank, pharmacy) use a lower threshold because
+    # even modest warming from their cold baseline is a real concern.
+    if rule_level in ("NORMAL", "UNKNOWN"):
+        is_cold_chain = room_id in COLD_CHAIN_ROOMS if room_id else False
+        threshold = FL_COLD_CHAIN_THRESHOLD if is_cold_chain else FL_SILENT_ANOMALY_THRESHOLD
+        if fl_score >= threshold:
+            reason = f"{FL_SILENT_ANOMALY_REASON}_COLD_CHAIN" if is_cold_chain else FL_SILENT_ANOMALY_REASON
+            logger.info(
+                f"[{room_id or '?'}] Silent anomaly: rules={rule_level}, "
+                f"fl={fl_score:.2f} → WARNING (threshold={threshold}, {reason})"
+            )
+            return "WARNING", {
+                "rule_level":  rule_level,
+                "rule_score":  rule_score,
+                "fl_score":    round(fl_score, 4),
+                "combined":    round(fl_score, 4),
+                "override":    reason,
+            }
 
     combined   = round(rule_score * RULE_WEIGHT + fl_score * FL_WEIGHT, 4)
 
