@@ -117,14 +117,28 @@ export default function Configuration() {
 
   const handleResetBuildingState = () => showToast('Emergency building state cleared.')
 
-  const toggleExitOverride = (exitId, currentAvailable) => {
+  const toggleExitOverride = async (exitId, currentAvailable) => {
     const cur = settings.egress.exitOverrides[exitId]
     const next = cur !== undefined ? !cur : !currentAvailable
+    // Optimistically update local state so the button flips immediately
     setSettings(prev => ({
       ...prev,
       egress: { ...prev.egress, exitOverrides: { ...prev.egress.exitOverrides, [exitId]: next } },
     }))
-    showToast(`Exit ${exitId} marked as ${next ? 'Available' : 'BLOCKED'}`)
+    try {
+      await api.updateExit(exitId, next)
+      showToast(`Exit ${exitId} marked as ${next ? 'Available' : 'BLOCKED'}`)
+      // Reload exits so the button reflects the real DB state
+      const e = await api.getExits().catch(() => ({ exits: [] }))
+      setExits(e.exits || [])
+    } catch (err) {
+      // Roll back the optimistic update if the backend call failed
+      setSettings(prev => ({
+        ...prev,
+        egress: { ...prev.egress, exitOverrides: { ...prev.egress.exitOverrides, [exitId]: cur } },
+      }))
+      showToast(`Failed to update exit: ${err.message}`, 'error')
+    }
   }
 
   const TABS = [

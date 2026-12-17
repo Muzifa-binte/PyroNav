@@ -274,3 +274,43 @@ def get_exits():
         return {"exits": to_jsonable(rows), "demo_data": False}
 
     return with_fallback(query, lambda: {"exits": demo_data.exits(), "demo_data": True})
+
+
+class ExitUpdateRequest(BaseModel):
+    available: bool
+
+
+@router.patch("/exits/{exit_id}", summary="Block or unblock an exit")
+def update_exit(exit_id: str, body: ExitUpdateRequest):
+    """
+    Admin override: set an exit's availability.
+    Pathfinding excludes exits where available=FALSE.
+    Any active route is immediately recalculated and broadcast.
+    """
+    row = db_manager.fetch_one(
+        "SELECT exit_id FROM exits WHERE exit_id = %s", (exit_id,)
+    )
+    if row is None:
+        raise not_found("Exit", exit_id)
+
+    db_manager.execute_write(
+        "UPDATE exits SET available = %s WHERE exit_id = %s",
+        (body.available, exit_id),
+    )
+
+    # Recalculate any active route so the change is reflected immediately.
+    monitor = get_route_monitor()
+    if monitor.current_route:
+        monitor._recalculate()
+
+    # Broadcast so all WebSocket clients (dashboards) learn about the change.
+    event_bus.publish_sync(Event(
+        ev.ROUTE_UPDATED,
+        {
+            "reason": "exit_availability_changed",
+            "exit_id": exit_id,
+            "available": body.available,
+        },
+    ))
+
+    return {"exit_id": exit_id, "available": body.available, "success": True}

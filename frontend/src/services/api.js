@@ -64,6 +64,11 @@ export const compareRoutes = (originRoomId, targetExitId = null) =>
 
 export const getCurrentRoute = () => request('/routes/current')
 export const getExits        = () => request('/exits')
+export const updateExit      = (exitId, available) =>
+  request(`/exits/${exitId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ available }),
+  })
 
 // ── Alerts ─────────────────────────────────────────────────
 export const getAlerts          = (status = 'ACTIVE') => request(`/alerts?status=${status}`)
