@@ -743,8 +743,6 @@ export default function BuildingHeatmap({
   building,
   rooms = [],
   route,
-  dijkstraRoute,
-  bfsRoute,
   onRoomSelect,
   selectedRoom,
   compact = false,
@@ -804,23 +802,13 @@ export default function BuildingHeatmap({
     (rooms || []).map(r => [r.room_id, r.current_hazard_level || 'NORMAL'])
   )
 
-  // Resolve which routes to show:
-  // If dijkstraRoute/bfsRoute are passed (compare mode), use them
-  // Otherwise fall back to the single `route` prop
-  const activeRoute    = dijkstraRoute || route
-  const activeBfsRoute = bfsRoute || null
+  // Resolve which route to show
+  const activeRoute = route
+  const routeNodes = new Set(activeRoute?.node_ids || [])
+  const hasRoute = activeRoute?.status === 'ROUTE_FOUND' && routeNodes.size > 0
 
-  const routeNodes   = new Set(activeRoute?.node_ids || [])
-  const bfsRouteNodes = new Set(activeBfsRoute?.node_ids || [])
-  const hasRoute     = activeRoute?.status === 'ROUTE_FOUND' && routeNodes.size > 0
-  const hasBfsRoute  = activeBfsRoute?.status === 'ROUTE_FOUND' && bfsRouteNodes.size > 0
-
-  // Build corridor-following polyline for Dijkstra route (orange)
+  // Build corridor-following polyline for route (orange)
   const routePoints = buildCorridorPath(activeRoute?.node_ids)
-
-  // Build corridor-following polyline for BFS route (blue) — offset 4px so both visible
-  const bfsPointsRaw = buildCorridorPath(activeBfsRoute?.node_ids)
-  const bfsPoints = bfsPointsRaw.map(p => ({ x: p.x + 4, y: p.y + 4 }))
 
   // Outer perimeter path: clockwise around the building's corridor boundary
   // Follows the TOP → RIGHT → BOTTOM → LEFT corridor walls, connecting all exits
@@ -850,7 +838,7 @@ export default function BuildingHeatmap({
     ROOM_ENTRY_POINTS['EXIT-NW'],            // back to start (78, TC=217) via (LC,TC) corner
   ]
 
-  const showOuterPath = hasRoute || hasBfsRoute // show outer path when any route is active
+  const showOuterPath = hasRoute // show outer path when route is active
 
   return (
     <div
@@ -1009,7 +997,6 @@ export default function BuildingHeatmap({
           const isSelected = selectedRoom === room.id
           const isHovered  = hoveredRoom === room.id
           const isOnRoute  = routeNodes.has(room.id)
-          const isOnBfs    = bfsRouteNodes.has(room.id)
 
           // 🎨 BEAUTIFUL GRADIENTS - Use gradient fills for hazards
           let roomFill = '#C6F6D5' // Soft bright green for NORMAL/safe
@@ -1108,16 +1095,16 @@ export default function BuildingHeatmap({
               )}
 
               {/* Selection / Route Glow Ring - ENHANCED with rounded corners */}
-              {(isSelected || isOnRoute || isOnBfs) && (
+              {(isSelected || isOnRoute) && (
                 <rect
                   x={room.x - 4}
                   y={room.y - 4}
                   width={room.w + 8}
                   height={room.h + 8}
                   fill="none"
-                  stroke={isSelected ? '#0284C7' : isOnRoute ? '#FF6A1A' : '#2F6FDE'}
+                  stroke={isSelected ? '#0284C7' : '#FF6A1A'}
                   strokeWidth={isSelected ? 4 : 3}
-                  strokeDasharray={(isOnRoute || isOnBfs) && !isSelected ? '8 4' : 'none'}
+                  strokeDasharray={isOnRoute && !isSelected ? '8 4' : 'none'}
                   rx={14}
                   ry={14}
                   opacity={0.85}
@@ -1495,7 +1482,7 @@ Last seen: ${seen ? new Date(seen).toLocaleTimeString() : 'never'}${broken ? '\n
         {/* ── Corridors & Safety Infrastructure Overlays ── */}
 
         {/* Static Green Evacuation Arrows — shown only when no live route is active */}
-        {!hasRoute && !hasBfsRoute && (
+        {!hasRoute && (
           <g id="evacuation-arrows" opacity={0.92}>
             {/* Top Corridor: Moving right toward NE Exit */}
             <EvacuationArrow x={175} y={218} direction="right" />
@@ -1748,63 +1735,6 @@ Last seen: ${seen ? new Date(seen).toLocaleTimeString() : 'never'}${broken ? '\n
                 <text x={40} y={11} textAnchor="middle" dominantBaseline="middle"
                   fontSize={9} fill="#2E8B57" fontWeight="600" fontFamily="Inter, sans-serif">
                   {exitName}{cost ? ` · ${cost}` : ''}
-                </text>
-              </g>
-            </g>
-          )
-        })()}
-
-        {/* ── BFS Route Layer (Blue — minimum hops path) ── */}
-        {hasBfsRoute && bfsPoints.length >= 2 && (() => {
-          const pointsStr = bfsPoints.map(p => `${p.x},${p.y}`).join(' ')
-          const bfsStart  = bfsPoints[0]
-          const bfsEnd    = bfsPoints[bfsPoints.length - 1]
-          const bfsCost   = activeBfsRoute.total_cost != null
-            ? `${activeBfsRoute.total_cost} hops`
-            : `${(activeBfsRoute.node_ids?.length || 1) - 1} hops`
-
-          return (
-            <g id="bfs-route">
-              {/* BFS glow */}
-              <polyline points={pointsStr}
-                fill="none" stroke="#2F6FDE" strokeWidth={9} opacity={0.2}
-                strokeLinejoin="round" strokeLinecap="round"
-              />
-              {/* BFS white outline */}
-              <polyline points={pointsStr}
-                fill="none" stroke="#FFFFFF" strokeWidth={6}
-                strokeLinejoin="round" strokeLinecap="round"
-              />
-              {/* BFS main dashed line */}
-              <polyline points={pointsStr}
-                fill="none" stroke="#2F6FDE" strokeWidth={4}
-                strokeDasharray="10 6"
-                strokeLinejoin="round" strokeLinecap="round"
-                style={{ animation: 'routeDash 1.2s linear infinite' }}
-              />
-
-              {/* BFS waypoint dots */}
-              {bfsPoints.slice(1, -1).map((pt, i) => (
-                <g key={`bwp-${i}`}>
-                  <circle cx={pt.x} cy={pt.y} r={6} fill="#2F6FDE" stroke="#FFFFFF" strokeWidth={2}/>
-                  <text x={pt.x} y={pt.y + 1} textAnchor="middle" dominantBaseline="middle"
-                    fontSize={7} fill="#fff" fontWeight="bold">{i + 1}</text>
-                </g>
-              ))}
-
-              {/* BFS origin marker (diamond shape) */}
-              <polygon
-                points={`${bfsStart.x},${bfsStart.y - 12} ${bfsStart.x + 10},${bfsStart.y} ${bfsStart.x},${bfsStart.y + 12} ${bfsStart.x - 10},${bfsStart.y}`}
-                fill="rgba(47,111,222,0.2)" stroke="#2F6FDE" strokeWidth={2.5}
-              />
-
-              {/* BFS badge label */}
-              <g transform={`translate(${bfsEnd.x - 45}, ${bfsEnd.y - 38})`}>
-                <rect x={0} y={0} width={90} height={22} rx={6}
-                  fill="rgba(47,111,222,0.9)" />
-                <text x={45} y={11} textAnchor="middle" dominantBaseline="middle"
-                  fontSize={9} fill="#FFFFFF" fontWeight="700" fontFamily="Inter, sans-serif">
-                  BFS · {bfsCost}
                 </text>
               </g>
             </g>

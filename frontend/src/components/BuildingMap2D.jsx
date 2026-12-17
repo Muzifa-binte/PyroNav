@@ -629,8 +629,6 @@ export default function BuildingMap2D({
   building,
   rooms = [],
   route,
-  dijkstraRoute,
-  bfsRoute,
   onRoomSelect,
   selectedRoom,
   compact = false,
@@ -647,23 +645,13 @@ export default function BuildingMap2D({
     (rooms || []).map(r => [r.room_id, r.current_hazard_level || 'NORMAL'])
   )
 
-  // Resolve which routes to show:
-  // If dijkstraRoute/bfsRoute are passed (compare mode), use them
-  // Otherwise fall back to the single `route` prop
-  const activeRoute    = dijkstraRoute || route
-  const activeBfsRoute = bfsRoute || null
+  // Resolve which route to show
+  const activeRoute = route
+  const routeNodes = new Set(activeRoute?.node_ids || [])
+  const hasRoute = activeRoute?.status === 'ROUTE_FOUND' && routeNodes.size > 0
 
-  const routeNodes   = new Set(activeRoute?.node_ids || [])
-  const bfsRouteNodes = new Set(activeBfsRoute?.node_ids || [])
-  const hasRoute     = activeRoute?.status === 'ROUTE_FOUND' && routeNodes.size > 0
-  const hasBfsRoute  = activeBfsRoute?.status === 'ROUTE_FOUND' && bfsRouteNodes.size > 0
-
-  // Build corridor-following polyline for Dijkstra route (orange)
+  // Build corridor-following polyline for route (orange)
   const routePoints = buildCorridorPath(activeRoute?.node_ids)
-
-  // Build corridor-following polyline for BFS route (blue) — offset 4px so both visible
-  const bfsPointsRaw = buildCorridorPath(activeBfsRoute?.node_ids)
-  const bfsPoints = bfsPointsRaw.map(p => ({ x: p.x + 4, y: p.y + 4 }))
 
   // Outer perimeter path: clockwise around the building's corridor boundary
   // Follows the TOP → RIGHT → BOTTOM → LEFT corridor walls, connecting all exits
@@ -693,7 +681,7 @@ export default function BuildingMap2D({
     ROOM_ENTRY_POINTS['EXIT-NW'],            // back to start (78, TC=217) via (LC,TC) corner
   ]
 
-  const showOuterPath = hasRoute || hasBfsRoute // show outer path when any route is active
+  const showOuterPath = hasRoute // show outer path when route is active
 
   return (
     <div
@@ -852,7 +840,6 @@ export default function BuildingMap2D({
           const isSelected = selectedRoom === room.id
           const isHovered  = hoveredRoom === room.id
           const isOnRoute  = routeNodes.has(room.id)
-          const isOnBfs    = bfsRouteNodes.has(room.id)
 
           // 🎨 BEAUTIFUL GRADIENTS - Use gradient fills for hazards
           let roomFill = room.fill
@@ -951,16 +938,16 @@ export default function BuildingMap2D({
               )}
 
               {/* Selection / Route Glow Ring - ENHANCED with rounded corners */}
-              {(isSelected || isOnRoute || isOnBfs) && (
+              {(isSelected || isOnRoute) && (
                 <rect
                   x={room.x - 4}
                   y={room.y - 4}
                   width={room.w + 8}
                   height={room.h + 8}
                   fill="none"
-                  stroke={isSelected ? '#0284C7' : isOnRoute ? '#FF6A1A' : '#2F6FDE'}
+                  stroke={isSelected ? '#0284C7' : '#FF6A1A'}
                   strokeWidth={isSelected ? 4 : 3}
-                  strokeDasharray={(isOnRoute || isOnBfs) && !isSelected ? '8 4' : 'none'}
+                  strokeDasharray={isOnRoute && !isSelected ? '8 4' : 'none'}
                   rx={14}
                   ry={14}
                   opacity={0.85}
@@ -1462,6 +1449,35 @@ Last Reading: ${sensor.last_reading_at ? new Date(sensor.last_reading_at).toLoca
 
           return (
             <g id="animated-route">
+              {/* Hazardous corridor lines - RED thick lines showing fire in corridors */}
+              {rooms.filter(r => 
+                (r.current_hazard_level === 'CRITICAL' || r.current_hazard_level === 'HIGH_RISK') &&
+                (r.room_id.includes('corridor') || r.room_id.includes('hall') || r.room_id === 'waiting_area')
+              ).map(hazRoom => {
+                // Draw red line for hazardous corridors
+                let corridorLine = null
+                const roomId = hazRoom.room_id
+                
+                if (roomId === 'corridor_north') {
+                  corridorLine = <line x1={78} y1={TC} x2={740} y2={TC} stroke="#DC2626" strokeWidth={12} opacity={0.7} key={`haz-${roomId}`} />
+                } else if (roomId === 'corridor_west') {
+                  corridorLine = <line x1={LC} y1={TC} x2={LC} y2={BX} stroke="#DC2626" strokeWidth={12} opacity={0.7} key={`haz-${roomId}`} />
+                } else if (roomId === 'corridor_east') {
+                  corridorLine = <line x1={RC} y1={TC} x2={RC} y2={BX} stroke="#DC2626" strokeWidth={12} opacity={0.7} key={`haz-${roomId}`} />
+                } else if (roomId === 'corridor_south') {
+                  corridorLine = <line x1={LC} y1={BC} x2={RC} y2={BC} stroke="#DC2626" strokeWidth={12} opacity={0.7} key={`haz-${roomId}`} />
+                } else if (roomId === 'hall_southwest') {
+                  corridorLine = <line x1={LC} y1={BC} x2={265} y2={BC} stroke="#DC2626" strokeWidth={12} opacity={0.7} key={`haz-${roomId}`} />
+                } else if (roomId === 'hall_southeast') {
+                  corridorLine = <line x1={RC} y1={BC} x2={RC} y2={BX} stroke="#DC2626" strokeWidth={12} opacity={0.7} key={`haz-${roomId}`} />
+                } else if (roomId === 'waiting_area') {
+                  // Waiting area corridor segment
+                  corridorLine = <rect x={285} y={217} width={160} height={20} fill="#DC2626" opacity={0.6} rx={4} key={`haz-${roomId}`} />
+                }
+                
+                return corridorLine
+              })}
+
               {/* Blocked room overlays */}
               {blockedRooms.map(roomId => {
                 const rd = roomLookup[roomId]
@@ -1476,7 +1492,7 @@ Last Reading: ${sensor.last_reading_at ? new Date(sensor.last_reading_at).toLoca
                 )
               })}
 
-              {/* Exit halos */}
+              {/* Exit halos - change orange to blue to match route */}
               {EXITS.map(exit => {
                 const ep = ROOM_ENTRY_POINTS[exit.id]
                 if (!ep) return null
@@ -1484,13 +1500,13 @@ Last Reading: ${sensor.last_reading_at ? new Date(sensor.last_reading_at).toLoca
                 return (
                   <g key={`halo-${exit.id}`}>
                     <circle cx={ep.x} cy={ep.y} r={isTarget ? 22 : 14}
-                      fill={isTarget ? 'rgba(255,106,26,0.15)' : 'rgba(46,139,87,0.08)'}
-                      stroke={isTarget ? '#FF6A1A' : '#2E8B57'}
+                      fill={isTarget ? 'rgba(37,99,235,0.15)' : 'rgba(46,139,87,0.08)'}
+                      stroke={isTarget ? '#2563EB' : '#2E8B57'}
                       strokeWidth={isTarget ? 2 : 1}
                     />
                     {isTarget && (
                       <circle cx={ep.x} cy={ep.y} r={28}
-                        fill="none" stroke="#FF6A1A" strokeWidth={1.5} opacity={0.5}
+                        fill="none" stroke="#2563EB" strokeWidth={1.5} opacity={0.5}
                         style={{ animation: 'exitHalo 1.5s ease-in-out infinite' }}
                       />
                     )}
@@ -1498,9 +1514,9 @@ Last Reading: ${sensor.last_reading_at ? new Date(sensor.last_reading_at).toLoca
                 )
               })}
 
-              {/* Route glow layer */}
+              {/* Route glow layer - BLUE */}
               <polyline points={pointsStr}
-                fill="none" stroke="#FF6A1A" strokeWidth={9} opacity={0.25}
+                fill="none" stroke="#2563EB" strokeWidth={9} opacity={0.25}
                 strokeLinejoin="round" strokeLinecap="round"
               />
               {/* Route white outline */}
@@ -1508,9 +1524,9 @@ Last Reading: ${sensor.last_reading_at ? new Date(sensor.last_reading_at).toLoca
                 fill="none" stroke="#FFFFFF" strokeWidth={7}
                 strokeLinejoin="round" strokeLinecap="round"
               />
-              {/* Main animated dashed line */}
+              {/* Main animated dashed line - BLUE */}
               <polyline points={pointsStr}
-                fill="none" stroke="#FF6A1A" strokeWidth={5}
+                fill="none" stroke="#2563EB" strokeWidth={5}
                 strokeDasharray="14 8"
                 strokeDashoffset={14}
                 strokeLinejoin="round" strokeLinecap="round"
@@ -1572,63 +1588,6 @@ Last Reading: ${sensor.last_reading_at ? new Date(sensor.last_reading_at).toLoca
                 <text x={40} y={11} textAnchor="middle" dominantBaseline="middle"
                   fontSize={9} fill="#2E8B57" fontWeight="600" fontFamily="Inter, sans-serif">
                   {exitName}{cost ? ` · ${cost}` : ''}
-                </text>
-              </g>
-            </g>
-          )
-        })()}
-
-        {/* ── BFS Route Layer (Blue — minimum hops path) ── */}
-        {hasBfsRoute && bfsPoints.length >= 2 && (() => {
-          const pointsStr = bfsPoints.map(p => `${p.x},${p.y}`).join(' ')
-          const bfsStart  = bfsPoints[0]
-          const bfsEnd    = bfsPoints[bfsPoints.length - 1]
-          const bfsCost   = activeBfsRoute.total_cost != null
-            ? `${activeBfsRoute.total_cost} hops`
-            : `${(activeBfsRoute.node_ids?.length || 1) - 1} hops`
-
-          return (
-            <g id="bfs-route">
-              {/* BFS glow */}
-              <polyline points={pointsStr}
-                fill="none" stroke="#2F6FDE" strokeWidth={9} opacity={0.2}
-                strokeLinejoin="round" strokeLinecap="round"
-              />
-              {/* BFS white outline */}
-              <polyline points={pointsStr}
-                fill="none" stroke="#FFFFFF" strokeWidth={6}
-                strokeLinejoin="round" strokeLinecap="round"
-              />
-              {/* BFS main dashed line */}
-              <polyline points={pointsStr}
-                fill="none" stroke="#2F6FDE" strokeWidth={4}
-                strokeDasharray="10 6"
-                strokeLinejoin="round" strokeLinecap="round"
-                style={{ animation: 'routeDash 1.2s linear infinite' }}
-              />
-
-              {/* BFS waypoint dots */}
-              {bfsPoints.slice(1, -1).map((pt, i) => (
-                <g key={`bwp-${i}`}>
-                  <circle cx={pt.x} cy={pt.y} r={6} fill="#2F6FDE" stroke="#FFFFFF" strokeWidth={2}/>
-                  <text x={pt.x} y={pt.y + 1} textAnchor="middle" dominantBaseline="middle"
-                    fontSize={7} fill="#fff" fontWeight="bold">{i + 1}</text>
-                </g>
-              ))}
-
-              {/* BFS origin marker (diamond shape) */}
-              <polygon
-                points={`${bfsStart.x},${bfsStart.y - 12} ${bfsStart.x + 10},${bfsStart.y} ${bfsStart.x},${bfsStart.y + 12} ${bfsStart.x - 10},${bfsStart.y}`}
-                fill="rgba(47,111,222,0.2)" stroke="#2F6FDE" strokeWidth={2.5}
-              />
-
-              {/* BFS badge label */}
-              <g transform={`translate(${bfsEnd.x - 45}, ${bfsEnd.y - 38})`}>
-                <rect x={0} y={0} width={90} height={22} rx={6}
-                  fill="rgba(47,111,222,0.9)" />
-                <text x={45} y={11} textAnchor="middle" dominantBaseline="middle"
-                  fontSize={9} fill="#FFFFFF" fontWeight="700" fontFamily="Inter, sans-serif">
-                  BFS · {bfsCost}
                 </text>
               </g>
             </g>
@@ -1737,13 +1696,6 @@ Last Reading: ${sensor.last_reading_at ? new Date(sensor.last_reading_at).toLoca
             <line x1={0} y1={7} x2={16} y2={7} stroke="#FF6A1A" strokeWidth={3} strokeLinecap="round" />
             <polygon points="14,3 20,7 14,11" fill="#FF6A1A" />
             <text x={28} y={11} fontSize={10.5} fontWeight={600} fill="var(--map-legend-text, #1E293B)">Dijkstra Route</text>
-          </g>
-
-          {/* BFS Route item */}
-          <g transform="translate(14, 315)">
-            <line x1={0} y1={7} x2={14} y2={7} stroke="#2F6FDE" strokeWidth={3} strokeDasharray="4 2" strokeLinecap="round" />
-            <circle cx={20} cy={7} r={3} fill="#2F6FDE" />
-            <text x={28} y={11} fontSize={10.5} fontWeight={600} fill="var(--map-legend-text, #1E293B)">BFS Route</text>
           </g>
 
           {/* Outer perimeter path item */}

@@ -115,7 +115,15 @@ export default function Configuration() {
     } catch { showToast('Failed to save.', 'error') }
   }
 
-  const handleResetBuildingState = () => showToast('Emergency building state cleared.')
+  const handleResetBuildingState = async () => {
+    try {
+      await api.resetAllHazards()
+      showToast('All hazards cleared. Rooms reset to NORMAL.')
+      loadData() // Refresh data
+    } catch (e) {
+      showToast(`Reset failed: ${e.message}`, 'error')
+    }
+  }
 
   const toggleExitOverride = async (exitId, currentAvailable) => {
     const cur = settings.egress.exitOverrides[exitId]
@@ -127,8 +135,7 @@ export default function Configuration() {
     }))
     try {
       await api.updateExit(exitId, next)
-      showToast(`Exit ${exitId} marked as ${next ? 'Available' : 'BLOCKED'}`)
-      // Reload exits so the button reflects the real DB state
+      showToast(`${exitId} marked as ${next ? 'Available ✓' : 'Blocked ✕'}`)
       const e = await api.getExits().catch(() => ({ exits: [] }))
       setExits(e.exits || [])
     } catch (err) {
@@ -217,9 +224,7 @@ export default function Configuration() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
               {[
                 { id: 'dijkstra', title: 'Dijkstra (Weighted Distance)', badge: 'Recommended',
-                  desc: 'Optimal path minimising physical distance, with heavy penalty on hazardous zones.' },
-                { id: 'bfs',      title: 'BFS (Minimum Door Transitions)', badge: 'Fewest Hops',
-                  desc: 'Fewest room crossings — prioritises simplicity over distance.' },
+                  desc: 'Optimal path minimising physical distance, with heavy penalty on hazardous zones. Industry standard for real-world evacuation systems.' },
               ].map(algo => {
                 const isSelected = settings.egress.algorithm === algo.id
                 return (

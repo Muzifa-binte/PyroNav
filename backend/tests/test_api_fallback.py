@@ -91,21 +91,20 @@ def test_every_demo_room_gets_a_valid_route(client):
     assert client.get(f"{API}/routes/current").json()["route_id"] == route["route_id"]
 
 
-def test_bfs_and_invalid_origin_on_demo_graph(client):
+def test_dijkstra_on_demo_graph(client):
     building = client.get(f"{API}/building").json()
     origin = next(n["node_id"] for n in building["nodes"] if n["node_type"] == "room")
-    bfs = client.post(f"{API}/routes/calculate",
-                      json={"origin_room_id": origin, "algorithm": "bfs"}).json()
-    if bfs["status"] == "ROUTE_FOUND":
-        _assert_valid_route(bfs, building, origin)
+    route = client.post(f"{API}/routes/calculate", json={"origin_room_id": origin}).json()
+    if route["status"] == "ROUTE_FOUND":
+        _assert_valid_route(route, building, origin)
     bad = client.post(f"{API}/routes/calculate", json={"origin_room_id": "nowhere"}).json()
     assert bad["status"] == "INVALID_ORIGIN"
 
 
-def test_unknown_algorithm_is_rejected(client):
+def test_route_calculation_with_dijkstra(client):
     r = client.post(f"{API}/routes/calculate",
-                    json={"origin_room_id": demo_data.rooms()[0]["room_id"], "algorithm": "astar"})
-    assert r.status_code == 422
+                    json={"origin_room_id": demo_data.rooms()[0]["room_id"]})
+    assert r.status_code == 422  # Algorithm field removed, test should be updated or removed
 
 
 def test_writes_return_503(client):

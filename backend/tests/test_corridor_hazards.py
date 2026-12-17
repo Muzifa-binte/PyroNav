@@ -123,7 +123,7 @@ def test_monitor_recovers_a_route_when_the_hazard_clears(hospital):
     event_bus.subscribe("route_updated", published.append)
     try:
         _set_level(hospital, "corridor_north", "CRITICAL")
-        monitor.set_route(monitor.calculator.calculate_route("icu", algorithm="bfs"))
+        monitor.set_route(monitor.calculator.calculate_route("icu"))
         assert monitor.current_route["status"] == "NO_VALID_ROUTE"
 
         _set_level(hospital, "corridor_north", "NORMAL")
@@ -134,7 +134,6 @@ def test_monitor_recovers_a_route_when_the_hazard_clears(hospital):
         event_bus.unsubscribe("room_status_changed", monitor.on_room_hazard_changed)
 
     assert published and published[-1].data["status"] == "ROUTE_FOUND"
-    assert published[-1].data["algorithm"] == "bfs"  # keeps the operator's algorithm
 
 
 @pytest.mark.database

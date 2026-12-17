@@ -9,7 +9,6 @@ from typing import Dict, List, Optional, Set
 from psycopg2.extras import Json
 
 from pathfinding.dijkstra import DijkstraPathfinder
-from pathfinding.bfs import BFSPathfinder
 from pathfinding.graph_loader import GraphLoader
 from pathfinding.safety_constraints import SafetyConstraintApplier
 
@@ -31,7 +30,6 @@ class RouteCalculator:
     def calculate_route(
         self,
         origin_room_id: str,
-        algorithm: str = "dijkstra",
         target_exit_id: Optional[str] = None,
     ) -> Dict:
         # 1. Load graph (from cache or DB)
@@ -46,33 +44,25 @@ class RouteCalculator:
         # 3. Get available exits
         available_exits = self._get_available_exits()
         if not available_exits:
-            return self._make_result(origin_room_id, None, status="NO_AVAILABLE_EXIT", algorithm=algorithm)
+            return self._make_result(origin_room_id, None, status="NO_AVAILABLE_EXIT")
 
         # 4. Map room_id → node_id (they may differ)
         origin_node = self._room_to_node(origin_room_id, graph)
         if origin_node is None:
-            return self._make_result(origin_room_id, None, status="INVALID_ORIGIN", algorithm=algorithm)
+            return self._make_result(origin_room_id, None, status="INVALID_ORIGIN")
 
         # 5. Filter to target exit if specified
         exits_to_try = [target_exit_id] if target_exit_id else available_exits
 
-        # 6. Run pathfinding
+        # 6. Run Dijkstra pathfinding
         blocked_nodes = self.safety_applier.get_blocked_nodes(graph)
-        if algorithm == "dijkstra":
-            finder = DijkstraPathfinder(graph)
-            exit_id, path, cost = finder.find_best_exit(origin_node, exits_to_try, blocked_nodes)
-        elif algorithm == "bfs":
-            finder = BFSPathfinder(graph)
-            exit_id, path = finder.find_best_exit(origin_node, exits_to_try, blocked_nodes)
-            cost = float(len(path) - 1) if path else float("inf")
-        else:
-            return self._make_result(origin_room_id, None, status="INVALID_ORIGIN",
-                                     notes=f"Unknown algorithm: {algorithm}")
+        finder = DijkstraPathfinder(graph)
+        exit_id, path, cost = finder.find_best_exit(origin_node, exits_to_try, blocked_nodes)
 
         # 7. No route found
         if path is None:
             return self._make_result(origin_room_id, None, status="NO_VALID_ROUTE",
-                                     algorithm=algorithm, blocked_rooms=list(blocked_rooms))
+                                     blocked_rooms=list(blocked_rooms))
 
         # 8. Extract edge IDs
         edge_ids = self._path_to_edge_ids(path, graph)
@@ -84,7 +74,6 @@ class RouteCalculator:
             node_ids=path,
             edge_ids=edge_ids,
             cost=cost,
-            algorithm=algorithm,
             status="ROUTE_FOUND",
             blocked_rooms=list(blocked_rooms),
         )

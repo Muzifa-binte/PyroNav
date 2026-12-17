@@ -1,6 +1,6 @@
 """
 Loads the building graph from the database (building_nodes + building_edges)
-into the in-memory dict format expected by Dijkstra/BFS pathfinders.
+into the in-memory dict format expected by Dijkstra pathfinder.
 """
 from typing import Dict, Optional
 
