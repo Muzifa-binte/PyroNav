@@ -20,6 +20,9 @@ backend/**/*.pyo
 dist/
 build/
 
+# ── Development/debugging scripts ────────────────────────────
+backend/check_routes.py
+
 # ── Secrets / environment ─────────────────────────────────────
 .env
 *.env

@@ -355,8 +355,6 @@ async def reset_all_hazards():
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to reset hazards: {str(e)}")
-        "timestamp": utc_now_iso(),
-    }
 
 
 @router.post(
