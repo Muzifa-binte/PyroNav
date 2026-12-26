@@ -1,9 +1,3 @@
-"""
-Route monitor — listens for room hazard changes and recalculates the route
-when a room on the current path (a node, or a corridor / hall / stairwell an
-edge runs through) becomes hazardous, or when a hazard that shaped the route
-clears.
-"""
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set
 
@@ -38,8 +32,7 @@ class RouteMonitor:
     def _route_affected(self, room_id: str, hazard_level: str) -> bool:
         route = self.current_route
         if hazard_level in self.BLOCKING_LEVELS:
-            # Newly hazardous: only matters if the route goes through that room,
-            # either as a node or along a corridor / hall / stairwell of an edge.
+            
             return room_id in self._rooms_on_route(route)
         # Hazard went down: a previously blocked room may give a (shorter) route again
         return route.get("status") != "ROUTE_FOUND" or room_id in (route.get("hazard_state_snapshot") or [])

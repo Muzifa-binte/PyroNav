@@ -1,7 +1,3 @@
-"""
-Loads the building graph from the database (building_nodes + building_edges)
-into the in-memory dict format expected by Dijkstra pathfinder.
-"""
 from typing import Dict, Optional
 
 
@@ -10,15 +6,7 @@ class GraphLoader:
         self.db = db_manager
 
     def load_graph(self) -> Dict:
-        """
-        Returns:
-        {
-            'nodes': {node_id: {'node_type', 'room_id', 'position', 'traversable'}},
-            'edges': {from_node_id: [{'edge_id', 'to', 'cost', 'traversable', 'via_rooms'}]}
-        }
-        via_rooms: corridors / halls / stairwells the edge runs through
-        (building_edges.metadata->'via_rooms'); a hazard there blocks the edge.
-        """
+        
         nodes = self._load_nodes()
         edges = self._load_edges()
         return {"nodes": nodes, "edges": edges}
@@ -59,12 +47,7 @@ class GraphLoader:
         return edges
 
     def load_graph_from_json(self, building_json: Dict) -> Dict:
-        """
-        Convert Member 1's building-config.json format to the pathfinding graph.
-        building_json should have 'nodes' and 'edges' lists.
-        Handles both 'from_node'/'to_node' and 'from_node_id'/'to_node_id' key styles.
-        Skips comment/section marker entries that lack 'node_id' or 'edge_id'.
-        """
+        
         nodes = {}
         for n in building_json.get("nodes", []):
             if "node_id" not in n:

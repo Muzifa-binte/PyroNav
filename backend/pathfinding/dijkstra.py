@@ -1,26 +1,8 @@
-"""
-Dijkstra's shortest-path algorithm.
-
-Finds the minimum-cost path through the building graph, respecting
-blocked nodes (hazardous rooms) and non-traversable edges (blocked corridors).
-"""
 import heapq
 from typing import Dict, List, Optional, Set, Tuple
 
 
 class DijkstraPathfinder:
-    """
-    graph format:
-    {
-        'nodes': {node_id: {'traversable': bool, 'room_id': str|None, ...}},
-        'edges': {
-            from_node_id: [
-                {'edge_id': str, 'to': str, 'cost': float, 'traversable': bool},
-                ...
-            ]
-        }
-    }
-    """
 
     def __init__(self, graph: Dict):
         self.graph = graph
@@ -31,10 +13,7 @@ class DijkstraPathfinder:
         end_node: str,
         blocked_nodes: Optional[Set[str]] = None,
     ) -> Tuple[Optional[List[str]], float]:
-        """
-        Returns (path, total_cost) or (None, inf) when no path exists.
-        path includes both start_node and end_node.
-        """
+
         if blocked_nodes is None:
             blocked_nodes = set()
 
@@ -82,10 +61,7 @@ class DijkstraPathfinder:
         available_exits: List[str],
         blocked_nodes: Optional[Set[str]] = None,
     ) -> Tuple[Optional[str], Optional[List[str]], float]:
-        """
-        Find the nearest available exit from start_node.
-        Returns (exit_id, path, cost) or (None, None, inf).
-        """
+        
         best_exit: Optional[str] = None
         best_path: Optional[List[str]] = None
         best_cost: float = float("inf")

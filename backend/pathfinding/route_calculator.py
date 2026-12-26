@@ -1,7 +1,3 @@
-"""
-Main route calculation service.
-Orchestrates: graph load → safety constraints → pathfinding → result storage.
-"""
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Set
@@ -34,8 +30,7 @@ class RouteCalculator:
     ) -> Dict:
         # 1. Load graph (from cache or DB)
         graph = self._get_graph()
-        # A corridor / hall / stairwell is not a node: start from a temporary node
-        # joined to both ends of every edge that runs through it.
+       
         self._add_corridor_origin(origin_room_id, graph)
 
         # 2. Apply safety constraints (modifies traversability in place)

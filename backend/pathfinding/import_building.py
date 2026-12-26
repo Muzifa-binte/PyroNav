@@ -1,15 +1,3 @@
-"""
-import_building.py — Seeds the PostgreSQL pathfinding tables from a building
-JSON file (sample-graph.json format).
-
-Usage:
-    cd backend
-    python -m pathfinding.import_building
-    python -m pathfinding.import_building --input ../shared-contracts/mock-data/sample-graph.json
-
-The script is idempotent: it clears existing pathfinding rows before inserting,
-so re-running it is safe during development.
-"""
 import argparse
 import json
 import os
@@ -33,11 +21,7 @@ def load_json(path: str) -> dict:
 
 
 def seed_rooms_if_missing(nodes: list, db) -> None:
-    """
-    Ensure a row exists in the rooms table for every room-type node.
-    building_nodes.room_id is a FK to rooms.room_id, so rooms must exist first.
-    Uses INSERT … ON CONFLICT DO NOTHING so existing rooms are untouched.
-    """
+
     for node in nodes:
         if node.get("node_type") == "room" and node.get("room_id"):
             room_id = node["room_id"]
@@ -101,10 +85,7 @@ def insert_edges(edges: list, db) -> None:
 
 
 def insert_exits(nodes: list, db) -> None:
-    """
-    Exit nodes carry availability in sample-graph.json via the 'available' field,
-    or we default to True. EXIT-C is marked unavailable in sample-building.json.
-    """
+   
     exit_availability = {
         "EXIT-A": True,
         "EXIT-B": True,

@@ -1,7 +1,3 @@
-"""
-Safety constraint applier.
-Queries Member 2's rooms table and marks hazardous room nodes as non-traversable.
-"""
 from typing import Dict, List, Set
 
 
@@ -29,13 +25,7 @@ class SafetyConstraintApplier:
         return {row[0] for row in rows}
 
     def apply_safety_policy(self, graph: Dict, policy: str = "BLOCK_HIGH_AND_ABOVE") -> Set[str]:
-        """
-        Mutates graph traversability based on hazard state:
-        - a node whose room is hazardous is blocked;
-        - an edge that runs through a hazardous corridor / hall / stairwell
-          (edge['via_rooms']) is blocked.
-        Returns the set of room_ids that were blocked.
-        """
+       
         blocked_levels = POLICY_THRESHOLDS.get(policy, set())
         blocked_rooms = self.get_rooms_by_level(list(blocked_levels))
 
