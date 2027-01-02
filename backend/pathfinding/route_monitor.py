@@ -57,8 +57,7 @@ class RouteMonitor:
         origin = self.current_route.get("origin_node_id")
         if not origin:
             return
-        algorithm = self.current_route.get("algorithm") or "dijkstra"
-        new_route = self.calculator.calculate_route(origin, algorithm=algorithm)
+        new_route = self.calculator.calculate_route(origin)
         self.current_route = new_route
 
         event_bus.publish_sync(
