@@ -53,6 +53,45 @@
 
 <br/>
 
+<table align="center" width="90%">
+<tr>
+<td width="50%" valign="top">
+
+### Backend
+- **Python** 3.11 – 3.14
+- **FastAPI** 0.143.1 — High-performance async web framework
+- **Uvicorn** 0.54.0 — ASGI server with WebSocket support
+- **PostgreSQL** 13+ — Persistent data store
+- **Paho-MQTT** 2.1.0 — MQTT client for sensor telemetry
+- **Pydantic** 2.14.1 — Data validation and settings
+- **SQLAlchemy** 2.0.49 — Database ORM
+- **WebSockets** 17.2 — Real-time bidirectional communication
+- **NetworkX** 3.4.2 — Graph algorithms
+- **Pytest** — Testing framework with fixtures
+
+</td>
+<td width="50%" valign="top">
+
+### Frontend
+- **React** 18.3.1 — UI framework
+- **Vite** 5.4.10 — Fast build tool and dev server
+- **React Router** 6.27.0 — Client-side routing
+- **MQTT.js** 5.16.1 — WebSocket MQTT for real-time updates
+
+### 3D Twin
+- **React Three Fiber** 8.17.10 — React renderer for Three.js
+- **@react-three/drei** 9.117.3 — Three.js helpers and abstractions
+- **Three.js** 0.169.0 — WebGL 3D graphics
+- **Zustand** 4.5.5 — Lightweight state management
+
+### Infrastructure
+- **Mosquitto** — MQTT broker (TCP 1883 + WS 9001)
+- **Docker Compose** — Container orchestration
+
+</td>
+</tr>
+</table>
+
 > **PyroNav** is a real-time, cyber-defended life-safety infrastructure platform that monitors building fire sensors, evaluates multi-tier hazard levels using OSHA/NFPA-aligned decision algorithms, isolates cyber-attacks and compromised IoT nodes, and dynamically computes safe emergency evacuation routes — streamed live to the dashboard over WebSockets.
 >
 > ⚠️ **Academic Prototype:** The demonstration hospital model and sensor data in `shared-contracts/mock-data` are for academic validation only, not a certified life-safety installation.
@@ -277,8 +316,18 @@ Live Dashboard
 - Inject fire scenarios and simulate sensor disconnects
 
 ### 🏥 7. 3D Digital Twin `hospital-3d`
-- WebGL/Three.js interactive building model
-- Spatial room navigation + direct MQTT broadcast
+- WebGL/Three.js interactive building model with @react-three/fiber and @react-three/drei
+- Spatial room navigation + direct MQTT broadcast over WebSocket (port 9001)
+- Real-time sensor value sliders for temperature, smoke, CO, and current
+- Visual hazard effects with particle systems and color-coded room states
+
+### 🤖 8. Federated Learning Layer `backend/fl`
+- **Zone-aware anomaly detection** augmenting OSHA/NFPA rule engine
+- **Two-zone FedAvg model**: Zone A (Clinical) vs Zone B (Cold-chain/Support)
+- **Silent anomaly escalation** — detects room-specific deviations rules miss
+- Logistic regression per zone with sample-weighted global aggregation
+- Inference routing: each room scored against its zone's local model
+- Combined scoring (rule 70% + FL 30%) with escalation-only blend
 
 </td>
 </tr>
@@ -412,27 +461,41 @@ PyroNav/
 │   │   └── routes/            # buildings, rooms, sensors, routes, alerts, security
 │   ├── database/              # PostgreSQL pool, migrations, seed, schemas
 │   ├── decision_engine/       # OSHA/NFPA hazard evaluator, thresholds config
+│   │   └── config/            # Threshold justification, color scheme, defense reference
 │   ├── events/                # In-memory pub/sub event bus & event contracts
-│   ├── monitoring/            # Health registry, logging, metrics
+│   ├── fl/                    # Federated Learning: zone models, FedAvg aggregation
+│   │   └── datasets/          # Zone A/B synthetic training data
+│   ├── monitoring/            # Health registry, logging, metrics, background writer
 │   ├── mqtt/                  # Mosquitto configs and test harnesses
-│   ├── pathfinding/           # Dijkstra, BFS hazard-aware routing
-│   ├── sensor_ingestion/      # MQTT subscriber and payload normalizer
-│   ├── websocket/             # /ws/v1/live hub, connection manager
-│   └── tests/                 # Unit, integration & Locust load tests
+│   ├── pathfinding/           # Dijkstra, BFS hazard-aware routing, graph loader
+│   ├── scripts/               # Verification, simulation, FL checks, IDS testing
+│   ├── sensor_ingestion/      # MQTT subscriber, payload validator, IDS monitor
+│   ├── tests/                 # Unit, integration & Locust load tests
+│   ├── utils/                 # Retry logic, serialization helpers
+│   └── websocket/             # /ws/v1/live hub, connection manager, broadcaster
 │
-├── ⚛️  frontend/
+├── ⚛️  frontend/              # React 18 + Vite dashboard
 │   └── src/
 │       ├── components/        # BuildingMap2D, BuildingHeatmap, RoomAnalysisPanel…
+│       ├── contexts/          # ThemeContext (light/dark mode)
 │       ├── hooks/             # useWebSocket, real-time event listeners
 │       ├── pages/             # Overview, Heat Map, Evacuation, Sensors, Security
 │       ├── services/          # REST API client
 │       └── styles/            # Neumorphic CSS design tokens & animations
 │
-├── 🏥 hospital-3d/            # Three.js/WebGL 3D Digital Twin
+├── 🏥 hospital-3d/            # Three.js/WebGL 3D Digital Twin with @react-three/fiber
+│   └── src/
+│       ├── data/              # hospitalLayout, sensorRegistry, sensorTypes
+│       ├── mqtt/              # MQTT WebSocket client, message builder, publisher
+│       ├── scene/             # Building, RoomFurniture, HazardEffects, SensorDevices
+│       ├── state/             # Zustand store for simulation state
+│       └── ui/                # ControlPanel, SensorCard, TopBar, ViewControls
+│
 ├── 📋 shared-contracts/       # OpenAPI specs, WebSocket schema, mock building fixtures
-├── 📖 docs/                   # Architecture, deployment, UI/UX, testing guides
+│   └── mock-data/             # Sample building, graph, sensors, notifications
 ├── 🐳 docker-compose.yml      # PostgreSQL + Mosquitto + FastAPI containers
-└── ⚙️  setup-windows.ps1      # Automated Windows setup assistant
+├── ⚙️  setup-windows.ps1      # Automated Windows setup assistant
+└── 🚀 start-local.ps1         # One-command local startup script (no Docker)
 ```
 
 ---
@@ -444,13 +507,87 @@ PyroNav/
 
 | Document | Description |
 |:---|:---|
+| [`backend/decision_engine/README.md`](backend/decision_engine/README.md) | Hazard evaluation engine and rule system |
+| [`backend/decision_engine/config/THRESHOLD-JUSTIFICATION.md`](backend/decision_engine/config/THRESHOLD-JUSTIFICATION.md) | OSHA/NFPA threshold sources and rationale |
+| [`backend/decision_engine/config/QUICK-DEFENSE-REFERENCE.md`](backend/decision_engine/config/QUICK-DEFENSE-REFERENCE.md) | Quick reference for threshold defense in evaluations |
+| [`backend/fl/README.md`](backend/fl/README.md) | Federated Learning layer architecture and design |
+| [`backend/pathfinding/GRAPH_SPEC.md`](backend/pathfinding/GRAPH_SPEC.md) | Graph structure specification for routing |
+| [`backend/sensor_ingestion/IDS-README.md`](backend/sensor_ingestion/IDS-README.md) | Intrusion Detection System documentation |
+| [`backend/database/migrations/README.md`](backend/database/migrations/README.md) | Database schema evolution and migration guide |
+| [`hospital-3d/README.md`](hospital-3d/README.md) | 3D Digital Twin setup and features |
 | [`shared-contracts/api-endpoints.md`](shared-contracts/api-endpoints.md) | REST API endpoint reference and curl examples |
 | [`shared-contracts/websocket-events.json`](shared-contracts/websocket-events.json) | WebSocket event schema, payload formats, lifecycle |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Component interaction, event flows, database schema |
-| [`docs/UI-UX-SPECIFICATION.md`](docs/UI-UX-SPECIFICATION.md) | Neumorphic design system, CSS tokens, theme specs |
-| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Production deployment, env catalog, backups |
-| [`docs/TESTING.md`](docs/TESTING.md) | Test suite execution, load testing, benchmarks |
-| [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) | Step-by-step evaluation script for demo presentations |
+| [`shared-contracts/openapi.json`](shared-contracts/openapi.json) | OpenAPI 3.0 specification for all REST endpoints |
+
+---
+
+<!-- ══════════════════════════════════════════════════════════════════════════════ -->
+<!--  TESTING & VERIFICATION                                                       -->
+<!-- ══════════════════════════════════════════════════════════════════════════════ -->
+## 🧪 Testing & Verification
+
+### Backend Tests
+
+```bash
+cd backend
+
+# Run all tests
+pytest
+
+# Run specific test categories
+pytest tests/test_decision_engine.py        # Hazard evaluation logic
+pytest tests/test_dijkstra.py               # Pathfinding algorithms
+pytest tests/test_sensor_ingestion.py       # MQTT ingestion & IDS
+pytest tests/test_websocket.py              # WebSocket event broadcasting
+pytest tests/test_integration.py            # End-to-end workflows
+
+# Load testing with Locust
+locust -f tests/locustfile.py --host=http://localhost:8000
+```
+
+### Verification Scripts
+
+| Script | Purpose |
+|:---|:---|
+| `backend/scripts/verify_critical_fixes.py` | Validates critical hazard detection fixes |
+| `backend/scripts/verify_ids.py` | Tests IDS threat detection accuracy |
+| `backend/scripts/verify_fl_edge_cases.py` | FL layer edge case validation |
+| `backend/scripts/check_fl_scores.py` | Inspect FL model anomaly scores |
+| `backend/scripts/simulate_hazard.py` | Inject test fire scenarios |
+| `backend/scripts/fire_attack.ps1` | Launch simulated cyber-attack |
+
+---
+
+<!-- ══════════════════════════════════════════════════════════════════════════════ -->
+<!--  ENVIRONMENT VARIABLES                                                        -->
+<!-- ══════════════════════════════════════════════════════════════════════════════ -->
+## ⚙️ Environment Configuration
+
+### Backend `.env` (see `backend/.env.example`)
+
+| Variable | Default | Description |
+|:---|:---|:---|
+| `DB_HOST` | `localhost` | PostgreSQL host |
+| `DB_PORT` | `5432` | PostgreSQL port |
+| `DB_USER` | `pyronav_user` | Database user |
+| `DB_PASSWORD` | `pyronav2024` | Database password |
+| `DB_NAME` | `pyronav_db` | Database name |
+| `MQTT_HOST` | `localhost` | Mosquitto broker host |
+| `MQTT_PORT` | `1883` | MQTT TCP port |
+| `MQTT_WS_PORT` | `9001` | MQTT WebSocket port (for 3D twin) |
+| `API_HOST` | `0.0.0.0` | FastAPI bind address |
+| `API_PORT` | `8000` | FastAPI port |
+| `BACKGROUND_SERVICES` | *(auto)* | Services to run: `sensor_ingestion.service,decision_engine.service` |
+| `DEMO_DATA` | `true` | Load demo hospital on startup |
+| `LOG_LEVEL` | `INFO` | Logging verbosity |
+
+### Hospital 3D `.env` (see `hospital-3d/.env.example`)
+
+| Variable | Default | Description |
+|:---|:---|:---|
+| `VITE_MQTT_WS_URL` | `ws://localhost:9001` | MQTT WebSocket endpoint |
+| `VITE_API_BASE_URL` | `http://localhost:8000` | Backend API base URL |
+| `VITE_DECISION_FEED_URL` | `ws://localhost:8000/ws/v1/live` | Live decision feed WebSocket |
 
 ---
 
@@ -499,6 +636,7 @@ PyroNav/
 | | |
 |:---:|:---|
 | 🔴 | **Predictive hazard awareness** — multi-sensor threshold evaluation and room risk scoring |
+| 🤖 | **Federated Learning augmentation** — zone-aware anomaly detection for silent threats |
 | 🛡️ | **Cyber-aware monitoring** — flag suspicious or untrusted IoT readings before they corrupt routes |
 | 🧭 | **Dynamic evacuation** — calculate routes around hazardous, blocked, or flashover zones |
 | 📡 | **Live push updates** — changing system state streamed instantly to the dashboard |
